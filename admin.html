@@ -140,8 +140,12 @@
         <p class="muted" style="margin-top: 0">Posts the next 3 every 12 hours (~6:45am and 6:45pm Central). Each gets its comment rule automatically.</p>
         <div id="queue"></div>
 
-        <h2 style="margin-top: 24px">Upcoming 1:1s</h2>
-        <div id="bookings"></div>
+        <div class="row" style="margin-top: 24px; justify-content: space-between">
+          <h2 style="margin: 0">Upcoming 1:1s</h2>
+          <button id="testBookingBtn" title="Books the next open slot without Stripe: puts it on your calendar and emails the invite. Cancel it after.">Send test booking</button>
+        </div>
+        <div id="testBookingResult" class="results"></div>
+        <div id="bookings" style="margin-top: 12px"></div>
 
         <h2 style="margin-top: 24px">Comment rules</h2>
         <div id="rules"></div>
@@ -233,15 +237,46 @@
               <span class="muted">${b.duration ?? 30} min</span>
               <span>${esc(b.name)}</span> <a class="muted" href="mailto:${esc(b.email)}">${esc(b.email)}</a></div>
             ${b.topic ? `<div class="dm">${esc(b.topic)}</div>` : ''}
-            <div class="row"><button data-act="cancelBooking" class="danger" title="Frees the slot. Refund separately in Stripe.">Cancel</button></div>
+            <div class="dm">${calendarStatus(b)}</div>
+            <div class="row"><button data-act="cancelBooking" class="danger" title="Frees the slot and deletes the calendar event. Refund separately in Stripe.">Cancel</button></div>
           </div>`).join('') : '<p class="muted">No upcoming bookings.</p>';
       }
+
+      function calendarStatus(b) {
+        if (b.eventId) return `<span class="ok">📅 on your calendar</span>${b.meetUrl ? ` · <a href="${esc(b.meetUrl)}" target="_blank" rel="noopener">Meet link</a>` : ''}`;
+        if (b.calendarError) return `<span class="error">⚠ no calendar event: ${esc(b.calendarError)}</span>`;
+        return '<span class="muted">no calendar event</span>';
+      }
+
+      $('testBookingBtn').addEventListener('click', async () => {
+        const email = prompt('Send the test invite to which email? (use one that isn\'t your calendar\'s own address to see the invite email)');
+        if (!email) return;
+        const btn = $('testBookingBtn');
+        const out = $('testBookingResult');
+        btn.disabled = true;
+        out.innerHTML = '<div class="muted">Booking…</div>';
+        try {
+          const { booking } = await api('POST', { action: 'testBooking', email });
+          state.bookings.push(booking);
+          state.bookings.sort((a, b) => a.slot.localeCompare(b.slot));
+          renderBookings();
+          const when = new Date(booking.slot).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+          out.innerHTML = `<div>Test booking for <strong>${esc(when)}</strong>: ${calendarStatus(booking)}. Cancel it below when you're done.</div>`;
+        } catch (err) {
+          out.innerHTML = `<div class="error">${esc(err.message)}</div>`;
+        } finally {
+          btn.disabled = false;
+        }
+      });
 
       $('bookings').addEventListener('click', async (e) => {
         const btn = e.target.closest('button[data-act="cancelBooking"]');
         if (!btn) return;
         const id = btn.closest('.card').dataset.id;
-        if (!confirm('Cancel this booking and free the slot? (Refund it in Stripe separately.)')) return;
+        const msg = id.startsWith('test_')
+          ? 'Cancel this test booking? It frees the slot and deletes the calendar event (the guest gets a cancellation email).'
+          : 'Cancel this booking and free the slot? (Refund it in Stripe separately.)';
+        if (!confirm(msg)) return;
         await api('POST', { action: 'cancelBooking', id });
         state.bookings = state.bookings.filter((b) => b.id !== id);
         renderBookings();

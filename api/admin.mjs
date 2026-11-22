@@ -4,7 +4,7 @@
 
 import crypto from 'node:crypto';
 import { getRules, saveRules, recentPosts, backfill, graph, POST_FIELDS } from './_lib.mjs';
-import { listBookings, cancelBooking } from './_booking.mjs';
+import { listBookings, cancelBooking, testBooking } from './_booking.mjs';
 import { getQueue, saveQueue, isPaused, setPaused, publishBatch } from './_queue.mjs';
 
 const json = (data, status = 200) => Response.json(data, { status });
@@ -30,7 +30,7 @@ export async function GET(request) {
 
 export async function POST(request) {
   if (!authorized(request)) return json({ error: 'Wrong password' }, 401);
-  const { action, rule, id, caption, paused, dir, count } = await request.json();
+  const { action, rule, id, caption, paused, dir, count, email } = await request.json();
 
   if (action === 'queuePause') {
     await setPaused(Boolean(paused));
@@ -93,6 +93,11 @@ export async function POST(request) {
   if (action === 'cancelBooking') {
     await cancelBooking(id);
     return json({ ok: true });
+  }
+
+  if (action === 'testBooking') {
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email ?? ''))) return json({ error: 'Enter a valid email' }, 400);
+    return json({ booking: await testBooking(String(email).trim()) });
   }
 
   return json({ error: 'Unknown action' }, 400);

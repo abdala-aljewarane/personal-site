@@ -119,9 +119,23 @@ export async function confirmBooking(session) {
     Object.assign(booking, await createCalendarEvent(booking));
   } catch (err) {
     console.error(`calendar event for ${session.id} failed:`, err.message);
+    booking.calendarError = err.message;
   }
   await redis('HSET', 'book:all', session.id, JSON.stringify(booking));
   return booking;
+}
+
+// /admin's "Send test booking": a fake paid checkout run through the real confirm path
+// (slot marked booked, calendar event, Meet link, invite email). Only Stripe is skipped.
+export async function testBooking(email) {
+  const [slot] = (await openSlots())[30];
+  if (!slot) throw new Error('No open slots to test with');
+  return confirmBooking({
+    id: `test_${crypto.randomUUID()}`,
+    payment_status: 'paid',
+    customer_email: email,
+    metadata: { slot, duration: '30', name: 'Test booking', topic: 'test from /admin, cancel me' },
+  });
 }
 
 export async function listBookings() {
