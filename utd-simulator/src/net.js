@@ -5,6 +5,7 @@ export function connect(h) {
   let ws = null, greeted = false, wantHello = false, retry = 0;
   const send = o => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); };
   function open() {
+    if (/\.vercel\.app$/.test(location.hostname)) return; // static hosting: no relay, play solo without console noise
     try { ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`); } catch { return; }
     ws.onopen = () => { net.online = true; retry = 0; greeted = false; if (wantHello) net.hello(); };
     ws.onclose = () => { const was = net.online; net.online = false; ws = null; if (was || retry < 2) setTimeout(open, 2000 * ++retry); };
