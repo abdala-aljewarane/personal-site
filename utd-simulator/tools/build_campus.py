@@ -90,18 +90,39 @@ def add_building(t, outer, holes=()):
         if 's' in ov: b['s'] = ov['s']
     out['buildings'].append(b)
 
+def assemble(pieces):
+    # Join open ways that share end nodes into closed rings (OSM often splits a long outline into several ways).
+    pieces = [list(p) for p in pieces if len(p) >= 2]
+    rings, changed = [], True
+    while pieces:
+        cur = pieces.pop(0)
+        while cur[0] != cur[-1]:
+            for i, q in enumerate(pieces):
+                if q[0] == cur[-1]: cur += q[1:]
+                elif q[-1] == cur[-1]: cur += q[-2::-1]
+                elif q[-1] == cur[0]: cur = q + cur[1:]
+                elif q[0] == cur[0]: cur = q[::-1] + cur[1:]
+                else: continue
+                pieces.pop(i); break
+            else: break  # cannot close this one
+        if cur[0] == cur[-1] and len(cur) > 3: rings.append(cur)
+    return rings
+dropped = []
+
 campus = None
 in_relation = set()
 for r in root.iter('relation'):
     t = tags(r)
     if t.get('type') != 'multipolygon': continue
     mem = [(m.get('role'), ways.get(m.get('ref'))) for m in r.findall('member') if m.get('type') == 'way']
-    outers = [pts(w) for role, w in mem if w is not None and role == 'outer']
-    inners = [pts(w) for role, w in mem if w is not None and role == 'inner']
+    to_pts = lambda rs: [[nodes[r] for r in ring if r in nodes] for ring in rs]
+    outers = to_pts(assemble([refs(w) for role, w in mem if w is not None and role == 'outer']))
+    inners = to_pts(assemble([refs(w) for role, w in mem if w is not None and role == 'inner']))
     if t.get('amenity') == 'university' and outers: campus = ring(max(outers, key=len))
     if 'building' in t:
         for role, w in mem:
             if w is not None: in_relation.add(w.get('id'))
+        if not outers and t.get('name'): dropped.append(t['name'])
         for o in outers:
             if len(o) > 3 and o[0] == o[-1]:
                 add_building(t, o, [h for h in inners if len(h) > 3 and inside(h[0], o)])
@@ -247,4 +268,5 @@ out['campus'] = flat(campus) if campus else []
 out['graph']['nodes'] = flat(out['graph']['nodes']); out['graph']['edges'] = flat(out['graph']['edges'])
 for k in ('trees', 'lamps', 'benches', 'flags'): out[k] = flat(out[k])
 json.dump(out, open(dst, 'w'), separators=(',', ':'))
+print('relations that still could not be closed:', dropped)
 print({k: (len(v) if hasattr(v, '__len__') else v) for k, v in out.items()}, 'graph nodes', len(best))
