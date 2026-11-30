@@ -1,7 +1,7 @@
 # UT Dallas Simulator
 
 A walkable, stylised UT Dallas campus in the browser, inspired by [stanfordsimulator.com](https://stanfordsimulator.com/).
-Stroll the Mall, wade the reflecting pools, climb the Plinth, bike to the Spirit Rocks.
+Stroll the Mall, wade the Reflection Pools, find Love Jack and Temoc, bike to Northside.
 
 ![Title screen](screenshots/title.png)
 
@@ -20,8 +20,9 @@ It also works as plain static files (any static host, or `/utd-simulator/` on th
 
 - Title screen with a live flyover, then **Play** or **Customize character** (name, body, top, skin, hair, clothing).
 - Third-person walking, sprinting, jumping and a bike, with collision against every building, tree and step.
-- About 45 buildings by name and code (ECSS, JSOM, ATC, SU, MC…), the Mall and its magnolias and pools, the Plinth,
-  Trellis, Chess Plaza, Love Jack, Spirit Rocks, residence halls, Northside, parking, fields and Tobor delivery robots.
+- The real campus from OpenStreetMap: every building footprint (ECSS, JSOM, ATEC, SU, McDermott Library…), the Mall and
+  Reflection Pools, the Plinth, Chess Plaza, Love Jack, Temoc, residence halls, Northside, parking lots full of cars,
+  fields, the surrounding Richardson streets, plus Tobor delivery robots.
 - Sky and lighting follow the real time in Dallas; windows and lamps come on at night. Override it in Settings.
 - Minimap, full map with tap-to-teleport, and place names as you move.
 - **Comet Dash**: a five-checkpoint speedrun with splits and a saved best time.
@@ -43,12 +44,19 @@ It also works as plain static files (any static host, or `/utd-simulator/` on th
 
 ## Layout
 
-- `src/data.js` holds the whole campus: buildings, roads, walkways, plazas, checkpoints. Edit it to move things.
-- `src/world.js` turns that into meshes, colliders and the 2D map. `src/sky.js` is time of day.
+- `data/campus.json` is the real campus: building footprints and heights, roads, footpaths, parking, fields, water,
+  trees, lamps and landmarks, converted from OpenStreetMap by `tools/build_campus.py`. To refresh it:
+
+  ```bash
+  curl -o map.osm "https://api.openstreetmap.org/api/0.6/map?bbox=-96.764,32.975,-96.740,32.998"
+  python3 tools/build_campus.py map.osm data/campus.json
+  ```
+
+- `src/world.js` turns that into meshes, colliders, the walking graph and the 2D map. `src/sky.js` is time of day.
 - `src/entities.js` is the player, the crowd and remote players. `src/main.js` is the loop, HUD and mini-games.
 - `server.mjs` serves the files and relays multiplayer. `vendor/` is three.js r170 (MIT).
 
-The campus is hand-placed from memory rather than built from survey or OpenStreetMap data, so positions and
-footprints are approximate.
+Footprints, positions and heights are real; walls, roofs and landmark sculptures are stylised stand-ins.
 
+Map data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, ODbL.
 A fan project. Not affiliated with or endorsed by The University of Texas at Dallas.

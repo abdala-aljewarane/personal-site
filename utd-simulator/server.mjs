@@ -9,7 +9,7 @@ import { WebSocketServer } from 'ws';
 const ROOT = fileURLToPath(new URL('.', import.meta.url));
 const PORT = +process.env.PORT || 3000;
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.png': 'image/png', '.svg': 'image/svg+xml', '.ico': 'image/x-icon' };
-const PUBLIC = ['index.html', 'style.css', 'src', 'vendor'];
+const PUBLIC = ['index.html', 'style.css', 'src', 'vendor', 'data'];
 
 const server = createServer(async (req, res) => {
   try {

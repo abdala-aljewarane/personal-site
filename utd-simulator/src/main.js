@@ -1,6 +1,6 @@
 import * as THREE from '../vendor/three.module.min.js';
-import { WORLD, CHECKPOINTS, TOUR, SPAWN, BOT_LINES } from './data.js';
-import { buildWorld } from './world.js';
+import { BOT_LINES } from './data.js';
+import { buildWorld, loadCampus } from './world.js';
 import { createSky, dallasHour } from './sky.js';
 import { HAIR, CLOTH, SKIN, DEFAULT_LOOK } from './avatar.js';
 import { createPlayer, createCrowd, createRemotes, tagStep } from './entities.js';
@@ -34,11 +34,13 @@ async function boot() {
 
   const sky = createSky(scene);
   progress(0.3); await frame();
-  const world = buildWorld(scene);
+  const campus = await loadCampus();
+  progress(0.45); await frame();
+  const world = buildWorld(scene, campus), WORLD = world.bounds, CHECKPOINTS = world.checkpoints, TOUR = world.tour;
   progress(0.7); await frame();
   const look = { ...DEFAULT_LOOK, ...store.get('look', {}) };
   const player = createPlayer(scene, world, look);
-  const crowd = createCrowd(scene, world, 40);
+  const crowd = createCrowd(scene, world, 64);
   const remotes = createRemotes(scene);
   const mapImg = world.drawMap();
   progress(0.9); await frame();
@@ -106,10 +108,11 @@ async function boot() {
   for (const id of ['settings', 'map-modal']) $(id).addEventListener('pointerdown', e => { if (e.target === $(id)) closeModal(); });
 
   // ---------- map ----------
-  const mapC = $('map'), mapG = mapC.getContext('2d'), MS = mapC.width / (WORLD.maxX - WORLD.minX); let marker = null;
-  const toMap = (x, z) => [(x - WORLD.minX) * MS, (z - WORLD.minZ) * MS];
+  const VIEW = world.view, mapC = $('map'); mapC.height = Math.round(mapC.width * (VIEW.maxZ - VIEW.minZ) / (VIEW.maxX - VIEW.minX)); mapC.style.aspectRatio = `${mapC.width} / ${mapC.height}`;
+  const mapG = mapC.getContext('2d'), MS = mapC.width / (VIEW.maxX - VIEW.minX); let marker = null;
+  const toMap = (x, z) => [(x - VIEW.minX) * MS, (z - VIEW.minZ) * MS];
   function drawMap() {
-    mapG.drawImage(mapImg, 0, 0, mapC.width, mapC.height);
+    mapG.drawImage(mapImg, VIEW.minX - WORLD.minX, VIEW.minZ - WORLD.minZ, VIEW.maxX - VIEW.minX, VIEW.maxZ - VIEW.minZ, 0, 0, mapC.width, mapC.height);
     const dot = (x, z, r, fill, stroke = '#2a2320') => { const [mx, my] = toMap(x, z); mapG.beginPath(); mapG.arc(mx, my, r, 0, 7); mapG.fillStyle = fill; mapG.fill(); mapG.lineWidth = 1.5; mapG.strokeStyle = stroke; mapG.stroke(); };
     for (const b of crowd.bots) dot(b.pos.x, b.pos.z, 3.2, '#fff');
     for (const r of remotes.map.values()) dot(r.pos.x, r.pos.z, 4.5, '#ffb467');
@@ -119,7 +122,7 @@ async function boot() {
     mapG.beginPath(); mapG.moveTo(0, -11); mapG.lineTo(7, 8); mapG.lineTo(0, 4); mapG.lineTo(-7, 8); mapG.closePath(); mapG.fillStyle = '#fff'; mapG.fill(); mapG.strokeStyle = '#c0392b'; mapG.lineWidth = 2; mapG.stroke(); mapG.restore();
   }
   function openMap() { marker = null; $('map-tp').disabled = true; $('map-note').textContent = 'Tap the map to drop a marker'; openModal('map-modal'); drawMap(); }
-  mapC.addEventListener('click', e => { const r = mapC.getBoundingClientRect(); marker = { x: (e.clientX - r.left) / r.width * (WORLD.maxX - WORLD.minX) + WORLD.minX, z: (e.clientY - r.top) / r.height * (WORLD.maxZ - WORLD.minZ) + WORLD.minZ }; const [a] = world.areaAt(marker.x, marker.z); $('map-note').textContent = a; $('map-tp').disabled = false; drawMap(); });
+  mapC.addEventListener('click', e => { const r = mapC.getBoundingClientRect(); marker = { x: (e.clientX - r.left) / r.width * (VIEW.maxX - VIEW.minX) + VIEW.minX, z: (e.clientY - r.top) / r.height * (VIEW.maxZ - VIEW.minZ) + VIEW.minZ }; const [a] = world.areaAt(marker.x, marker.z); $('map-note').textContent = a; $('map-tp').disabled = false; drawMap(); });
   $('map-tp').addEventListener('click', () => { if (!marker) return; if (dash.on) endDash(false); player.teleport(marker.x, marker.z); closeModal(); toast(world.areaAt(player.pos.x, player.pos.z)[0]); });
 
   // ---------- minimap ----------
@@ -155,7 +158,7 @@ async function boot() {
   // ---------- tag ----------
   const tag = { on: false, bot: null, botIt: true, left: 0, cool: 0, you: 0, them: 0, offer: null };
   function startTag(bot) { if (dash.on) endDash(false); Object.assign(tag, { on: true, bot, botIt: true, left: 120, cool: 3, you: 0, them: 0 }); bot.mode = 'tag'; if (bot.riding) bot.riding = false; $('tagbar').hidden = false; toast(`${bot.name} is it — run! 2 minutes, least time "it" wins`, 4500); }
-  function endTag(done) { const b = tag.bot; tag.on = false; b.mode = 'walk'; $('tagbar').hidden = true; let best = null, bd = 1e9; for (const n of world.graph.nodes) { const d = Math.hypot(n.x - b.pos.x, n.z - b.pos.z); if (d < bd) { bd = d; best = n; } } b.from = best; b.to = best.next[0];
+  function endTag(done) { const b = tag.bot; tag.on = false; b.mode = 'walk'; $('tagbar').hidden = true; const best = world.nearestNode(b.pos.x, b.pos.z); b.from = best; b.to = best.next[0] || best;
     if (done) { const win = tag.you < tag.them; toast(`Tag over · ${win ? 'you win' : tag.you === tag.them ? 'draw' : b.name + ' wins'} · it for ${fmt(tag.you)} vs ${fmt(tag.them)}`, 6500); } else toast('Left the game'); }
   $('tag-leave').addEventListener('click', () => endTag(false));
   function updateTag(dt) {
@@ -189,7 +192,7 @@ async function boot() {
     if ([' ', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) e.preventDefault();
     if (e.repeat) return; keys.add(k);
     if (k === 'e') player.toggleRide();
-    else if (k === 'v') { view = (view + 1) % 3; document.body.classList.toggle('fp', view === 1); player.av.group.visible = view !== 1; }
+    else if (k === 'v') { view = (view + 1) % 3; document.body.classList.toggle('fp', view === 1); if (view === 1) player.av.group.visible = false; }
     else if (k === 'm') openMap();
     else if (k === 'h') dash.on ? endDash(false) : startDash();
     else if (k === 't') { if (!tag.on && tag.offer) startTag(tag.offer); }
@@ -257,7 +260,8 @@ async function boot() {
       else {
         camTarget.set(player.pos.x, player.pos.y + eye, player.pos.z);
         const want = view === 2 ? camDist * 2.6 : camDist, cp = Math.cos(camPitch), dx = Math.sin(camYaw) * cp, dy = Math.sin(camPitch), dz = Math.cos(camYaw) * cp;
-        let d = want; for (let k = 1; k <= 10; k++) { const q = want * k / 10; if (world.inside(camTarget.x + dx * q, camTarget.y + dy * q, camTarget.z + dz * q)) { d = Math.max(0.6, want * (k - 1) / 10); break; } }
+        let d = want; for (let k = 1; k <= 24; k++) { const q = want * k / 24; if (world.inside(camTarget.x + dx * q, camTarget.y + dy * q, camTarget.z + dz * q)) { d = Math.max(0.5, want * (k - 1) / 24 - 0.2); break; } }
+        player.av.group.visible = d > 1.3; // backed against a wall: get the avatar out of the lens
         camera.position.set(camTarget.x + dx * d, Math.max(camTarget.y + dy * d, 0.25), camTarget.z + dz * d); camera.lookAt(camTarget);
       }
     }
@@ -278,7 +282,7 @@ async function boot() {
         tag.offer = tag.on ? null : crowd.nearest(player.pos, 4.5);
         if (tag.offer) list.push(['T', `Challenge ${tag.offer.name} to tag`]);
         if (!dash.on && !tag.on && CHECKPOINTS.some(c => Math.hypot(player.pos.x - c.x, player.pos.z - c.z) < 16)) list.push(['H', 'Start Comet Dash speedrun']);
-        if (player.inWater) list.push(['☄', 'Reflecting pool hop']);
+        if (player.inWater) list.push(['☄', 'Pool hop']);
         setPrompts(list);
         if (modal === 'map-modal') drawMap();
       }

@@ -1,6 +1,6 @@
 import * as THREE from '../vendor/three.module.min.js';
 import { makeAvatar, makeBike, makeTobor, randomLook } from './avatar.js';
-import { BOT_NAMES, SPAWN } from './data.js';
+import { BOT_NAMES } from './data.js';
 import { rng } from './world.js';
 
 const WALK = 4.2, SPRINT = 7.4, BIKE = 11.5, BIKE_SPRINT = 15, GRAVITY = 24, JUMP = 7.6;
@@ -9,7 +9,7 @@ const turnTo = (cur, target, k) => { let d = ((target - cur + Math.PI) % (Math.P
 export function createPlayer(scene, world, look) {
   const av = makeAvatar(look), bike = makeBike();
   bike.group.visible = false; av.group.add(bike.group); scene.add(av.group);
-  const p = { av, pos: new THREE.Vector3(SPAWN.x, 0.1, SPAWN.z), vy: 0, facing: SPAWN.yaw, speed: 0, grounded: true, riding: false, vel: new THREE.Vector2(), inWater: false };
+  const SPAWN = world.spawn, p = { av, pos: new THREE.Vector3(SPAWN.x, 0.1, SPAWN.z), vy: 0, facing: SPAWN.yaw, speed: 0, grounded: true, riding: false, vel: new THREE.Vector2(), inWater: false };
   p.toggleRide = () => { p.riding = !p.riding; bike.group.visible = p.riding; };
   p.teleport = (x, z) => { p.pos.set(x, world.groundAt(x, z, 2.5), z); world.collide(p.pos, 0.6); p.pos.y = world.groundAt(p.pos.x, p.pos.z, p.pos.y); p.vy = 0; p.vel.set(0, 0); };
   // mx,mz: desired direction in world space (unit or zero)
@@ -22,7 +22,8 @@ export function createPlayer(scene, world, look) {
     if (p.speed > 0.3) p.facing = turnTo(p.facing, Math.atan2(p.vel.x, p.vel.y), (p.riding ? 6 : 12) * dt);
     // sub-step so a fast bike cannot tunnel through a thin wall
     const steps = Math.max(1, Math.ceil(p.speed * dt / 0.3));
-    for (let s = 0; s < steps; s++) { p.pos.x += p.vel.x * dt / steps; p.pos.z += p.vel.y * dt / steps; world.collide(p.pos, 0.34); }
+    for (let s = 0; s < steps; s++) { const px = p.pos.x, pz = p.pos.z; p.pos.x += p.vel.x * dt / steps; p.pos.z += p.vel.y * dt / steps; world.collide(p.pos, 0.34); world.collide(p.pos, 0.34);
+      if (world.inside(p.pos.x, p.pos.y + 0.6, p.pos.z)) { p.pos.x = px; p.pos.z = pz; p.vel.set(0, 0); break; } } // squeezed between two walls: stay put
     const g = world.groundAt(p.pos.x, p.pos.z, p.pos.y);
     if (p.grounded && jump) { p.vy = JUMP; p.grounded = false; }
     if (!p.grounded || p.pos.y > g + 0.02) {
@@ -41,19 +42,19 @@ export function createPlayer(scene, world, look) {
 export function createCrowd(scene, world, count = 44) {
   const rand = rng(2024), { nodes } = world.graph, bots = [], tobors = [];
   const pick = a => a[rand() * a.length | 0];
-  const central = nodes.filter(n => Math.abs(n.x) < 420 && n.z > -420 && n.z < 460);
+  const central = nodes.filter(n => n.next.length && Math.hypot(n.x - world.spawn.x, n.z - world.spawn.z) < 420);
   const route = b => { const opts = b.to.next.filter(n => n !== b.from); const nx = opts.length ? pick(opts) : b.from; b.from = b.to; b.to = nx; b.off = (rand() - .5) * 2.6; };
   for (let k = 0; k < count; k++) {
     const look = randomLook(rand), av = makeAvatar(look), start = pick(k < count * .7 ? central : nodes);
-    const b = { id: 'bot' + k, name: BOT_NAMES[k % BOT_NAMES.length] + (k >= BOT_NAMES.length ? ' ' + (1 + (k / BOT_NAMES.length | 0)) : ''), av, look, pos: new THREE.Vector3(start.x, 0, start.z), from: start, to: pick(start.next), off: 0, facing: 0,
+    const b = { id: 'bot' + k, name: BOT_NAMES[k % BOT_NAMES.length] + (k >= BOT_NAMES.length ? ' ' + (1 + (k / BOT_NAMES.length | 0)) : ''), av, look, pos: new THREE.Vector3(start.x, 0, start.z), from: start, to: pick(start.next) || start, off: 0, facing: 0,
       base: rand() < .12 ? 6.2 : 1.5 + rand() * 1.4, riding: rand() < .1, wait: 0, mode: 'walk', speed: 0 };
     if (b.riding) { b.base = 7 + rand() * 3; const bk = makeBike(pick(['#154734', '#e87500', '#3a5a86', '#b3202a'])); av.group.add(bk.group); }
     const t = rand(); b.pos.x += (b.to.x - b.from.x) * t; b.pos.z += (b.to.z - b.from.z) * t;
     av.setName(b.name); scene.add(av.group); bots.push(b);
   }
-  for (let k = 0; k < 9; k++) {
+  for (let k = 0; k < 12; k++) {
     const start = pick(central), g = makeTobor(); scene.add(g);
-    tobors.push({ g, pos: new THREE.Vector3(start.x, 0.1, start.z), from: start, to: pick(start.next), off: 1.6, facing: 0, base: 1.7, wait: 0 });
+    tobors.push({ g, pos: new THREE.Vector3(start.x, 0.1, start.z), from: start, to: pick(start.next) || start, off: 1.6, facing: 0, base: 1.7, wait: 0 });
   }
   const step = (b, dt, player) => {
     if (b.wait > 0) { b.wait -= dt; b.speed = 0; return; }

@@ -1,8 +1,19 @@
 import * as THREE from '../vendor/three.module.min.js';
-import { WORLD, BUILDINGS, ROADS, CIRCLE, LOTS, FIELDS, POOLS, PONDS, PLAZAS, PLINTH, CHESS, LOVEJACK, ROCKS, TRELLIS, NODES, EDGES, AREAS } from './data.js';
 
 export function rng(seed) {
   return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+}
+
+export const toPts = f => { const p = []; for (let k = 0; k < f.length; k += 2) p.push([f[k], f[k + 1]]); return p; };
+export const ringArea = p => { let a = 0; for (let i = 0, j = p.length - 1; i < p.length; j = i++) a += p[j][0] * p[i][1] - p[i][0] * p[j][1]; return a / 2; };
+export const centroid = p => { let x = 0, z = 0; for (const q of p) { x += q[0]; z += q[1]; } return [x / p.length, z / p.length]; };
+export const inRing = (x, z, p) => { let c = false; for (let i = 0, j = p.length - 1; i < p.length; j = i++) { const a = p[i], b = p[j]; if ((a[1] > z) !== (b[1] > z) && x < (b[0] - a[0]) * (z - a[1]) / (b[1] - a[1]) + a[0]) c = !c; } return c; };
+// Triangles of a polygon with holes, each wound to face up (+y) when laid on the ground.
+export function triangulate(rings) {
+  const v = rings.map(r => r.map(q => new THREE.Vector2(q[0], q[1]))), all = rings.flat(), out = [];
+  let faces; try { faces = THREE.ShapeUtils.triangulateShape(v[0], v.slice(1)); } catch { return out; }
+  for (const [i, j, k] of faces) { const a = all[i], b = all[j], c = all[k]; if (!a || !b || !c) continue; const cr = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]); if (Math.abs(cr) < 1e-6) continue; out.push(cr < 0 ? [a, b, c] : [a, c, b]); }
+  return out;
 }
 
 // ---------- geometry batchers ----------
@@ -32,6 +43,17 @@ class Batch {
     this.quad([x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1], color, 1, 0, 0);
     this.quad([x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y1, z0], color, -1, 0, 0);
   }
+  tri(a, b, c, color, n) { // n optional; otherwise computed from the winding
+    const o = this.p.length / 3; this.col.set(color);
+    let nx, ny, nz;
+    if (n) [nx, ny, nz] = n; else { const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2]; nx = uy * vz - uz * vy; ny = uz * vx - ux * vz; nz = ux * vy - uy * vx; const l = Math.hypot(nx, ny, nz) || 1; nx /= l; ny /= l; nz /= l; }
+    for (const v of [a, b, c]) { this.p.push(v[0], v[1], v[2]); this.c.push(this.col.r, this.col.g, this.col.b); this.n.push(nx, ny, nz); }
+    this.i.push(o, o + 1, o + 2);
+  }
+  poly(rings, y, color) { // flat polygon with holes, facing up
+    for (const [a, b, c] of triangulate(rings)) this.tri([a[0], y, a[1]], [b[0], y, b[1]], [c[0], y, c[1]], color, [0, 1, 0]);
+  }
+  line(pts, w, y, color) { for (let k = 0; k + 1 < pts.length; k++) this.strip(pts[k][0], pts[k][1], pts[k + 1][0], pts[k + 1][1], w, y, color); }
   mesh(mat) {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(this.p, 3));
@@ -53,6 +75,9 @@ const STYLES = {
   parking: { wall: '#b3aea3', glass: '#1c2126', ww: 1, wh: .5, cw: 5, ch: 3, lit: 1, roof: '#77746e', dim: true },
   dorm: { wall: '#c7a57e', glass: '#31404c', ww: .4, wh: .5, cw: 3, ch: 3.2, lit: .55, roof: '#8d8172' },
   north: { wall: '#9a5638', glass: '#2e3c47', ww: .45, wh: .55, cw: 3, ch: 3.4, lit: .55, roof: '#6e625a' },
+  house1: { wall: '#b98f6f', glass: '#2f3b45', ww: .34, wh: .42, cw: 3.4, ch: 2.9, lit: .5, roof: '#6b5a4c' },
+  house2: { wall: '#cdbfa4', glass: '#2f3b45', ww: .34, wh: .42, cw: 3.4, ch: 2.9, lit: .5, roof: '#5d5753' },
+  house3: { wall: '#a9796a', glass: '#2f3b45', ww: .34, wh: .42, cw: 3.4, ch: 2.9, lit: .5, roof: '#74604f' },
   apt: { wall: '#d6c6a6', glass: '#33414b', ww: .35, wh: .45, cw: 3.4, ch: 3, lit: .5, roof: '#7a5f4c' },
 };
 
@@ -75,165 +100,234 @@ function windowTextures(s, rand) {
 
 // ---------- the world ----------
 const FLOOR = 0.1; // walking surface: the top of the paving layers
+const CODES = [[/Arts & Technology/, 'ATC'], [/Jindal/, 'JSOM'], [/Computer Science West/, 'ECSW'], [/Davidson Building/, 'JSOM II'], [/Athenaeum/, 'ATH']];
+const hash = (x, z) => { const s = Math.sin(x * 12.9898 + z * 78.233) * 43758.5453; return s - Math.floor(s); };
 
-export function buildWorld(scene) {
+function styleOf(b, c, area) {
+  const n = b.n || '', k = b.k, h = hash(c[0], c[1]);
+  if (/Parking Structure/.test(n) || (k === 'garage' && area > 1500)) return 'parking';
+  if (/Natural Science and Engineering/.test(n)) return 'steel';
+  if (/Student Services Building$/.test(n)) return 'green';
+  if (/Jindal|Science West|Bioengineering|Science Learning|Sciences Building|Addition|Davidson Building|Synergy|Waterview|Lennox/.test(n)) return 'glass';
+  if (/Arts & Technology|Student Union|Athenaeum|Alumni|Visitor|Dining|Activity|Recreation|LANding/.test(n)) return 'white';
+  if (/Northside/.test(n)) return h < .5 ? 'north' : 'dorm';
+  if (k === 'dormitory') return 'dorm';
+  if (k === 'apartments' || k === 'terrace' || k === 'residential') return 'apt';
+  if (k === 'house' || k === 'detached' || k === 'garage' || k === 'shed') return 'house' + (1 + (h * 3 | 0));
+  if (k === 'university') return h < .7 ? 'brick' : 'concrete';
+  if (k === 'church') return 'brick';
+  return h < .4 ? 'glass' : h < .75 ? 'concrete' : 'white';
+}
+
+export async function loadCampus() { const r = await fetch('data/campus.json'); if (!r.ok) throw new Error('campus data missing'); return r.json(); }
+
+export function buildWorld(scene, D) {
   const rand = rng(1969); // UTD's founding year
-  const world = { colliders: [], pits: [], labels: [], lampPos: [], nightMats: [], graph: null };
-  const CELL = 40, grid = new Map();
-  const cellKey = (ix, iz) => ix * 4096 + iz;
-  function addCollider(minx, maxx, minz, maxz, y1, y0 = 0) {
-    const c = { minx, maxx, minz, maxz, y0, y1 }; world.colliders.push(c);
-    for (let ix = Math.floor(minx / CELL); ix <= Math.floor(maxx / CELL); ix++) for (let iz = Math.floor(minz / CELL); iz <= Math.floor(maxz / CELL); iz++) {
-      const k = cellKey(ix, iz); if (!grid.has(k)) grid.set(k, []); grid.get(k).push(c);
-    }
-  }
-  const near = (x, z) => grid.get(cellKey(Math.floor(x / CELL), Math.floor(z / CELL))) || [];
+  const [minX, maxX, minZ, maxZ] = D.bounds;
+  const world = { bounds: { minX, maxX, minZ, maxZ }, colliders: [], pits: [], labels: [], named: [], nightMats: [] };
+  const campusRing = toPts(D.campus || []);
+  world.onCampus = (x, z) => !campusRing.length || inRing(x, z, campusRing);
 
-  // Feet height of the highest surface that can be stood on from height y.
+  // ---- collision: polygons in a uniform grid ----
+  const CELL = 40, grid = new Map(), key = (ix, iz) => ix * 8192 + iz;
+  function addCollider(rings, y1, name) {
+    let a = Infinity, b = -Infinity, c = Infinity, d = -Infinity;
+    for (const q of rings[0]) { a = Math.min(a, q[0]); b = Math.max(b, q[0]); c = Math.min(c, q[1]); d = Math.max(d, q[1]); }
+    const col = { rings, minx: a, maxx: b, minz: c, maxz: d, y1, name }; world.colliders.push(col);
+    for (let ix = Math.floor(a / CELL); ix <= Math.floor(b / CELL); ix++) for (let iz = Math.floor(c / CELL); iz <= Math.floor(d / CELL); iz++) { const k = key(ix, iz); if (!grid.has(k)) grid.set(k, []); grid.get(k).push(col); }
+    return col;
+  }
+  const addBox = (x, z, hw, hd, y1) => addCollider([[[x - hw, z - hd], [x + hw, z - hd], [x + hw, z + hd], [x - hw, z + hd]]], y1);
+  const near = (x, z) => grid.get(key(Math.floor(x / CELL), Math.floor(z / CELL))) || [];
+  const within = (c, x, z) => { if (x < c.minx || x > c.maxx || z < c.minz || z > c.maxz) return false; let s = false; for (const r of c.rings) if (inRing(x, z, r)) s = !s; return s; };
+  // nearest point on the collider's outline; returns squared distance and writes the point to np
+  const np = [0, 0];
+  const nearest = (c, x, z) => { let best = Infinity; for (const r of c.rings) for (let i = 0, j = r.length - 1; i < r.length; j = i++) { const ax = r[j][0], az = r[j][1], dx = r[i][0] - ax, dz = r[i][1] - az, t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1))), px = ax + dx * t, pz = az + dz * t, d = (x - px) ** 2 + (z - pz) ** 2; if (d < best) { best = d; np[0] = px; np[1] = pz; } } return best; };
+
   world.groundAt = (x, z, y) => {
     let g = FLOOR;
-    for (const p of world.pits) if (x > p.minx && x < p.maxx && z > p.minz && z < p.maxz) { g = -0.32; break; }
-    for (const c of near(x, z)) if (x >= c.minx && x <= c.maxx && z >= c.minz && z <= c.maxz && c.y1 <= y + 0.4 && c.y1 > g) g = c.y1;
+    for (const p of world.pits) if (x > p.minx && x < p.maxx && z > p.minz && z < p.maxz && inRing(x, z, p.ring)) { g = -0.32; break; }
+    for (const c of near(x, z)) if (c.y1 <= y + 0.4 && c.y1 > g && within(c, x, z)) g = c.y1;
     return g;
   };
-  // Push a circle out of anything it cannot step onto. Mutates pos.
   world.collide = (pos, r) => {
     const seen = new Set();
     for (let ox = -1; ox <= 1; ox++) for (let oz = -1; oz <= 1; oz++) {
-      const list = grid.get(cellKey(Math.floor((pos.x + ox * r) / CELL), Math.floor((pos.z + oz * r) / CELL))); if (!list) continue;
+      const list = grid.get(key(Math.floor((pos.x + ox * r) / CELL), Math.floor((pos.z + oz * r) / CELL))); if (!list) continue;
       for (const c of list) {
         if (seen.has(c)) continue; seen.add(c);
-        if (pos.y >= c.y1 - 0.4 || pos.y + 1.7 < c.y0) continue;
-        const cx = Math.max(c.minx, Math.min(pos.x, c.maxx)), cz = Math.max(c.minz, Math.min(pos.z, c.maxz));
-        let dx = pos.x - cx, dz = pos.z - cz; const d2 = dx * dx + dz * dz;
-        if (d2 >= r * r) continue;
-        if (d2 > 1e-8) { const d = Math.sqrt(d2); pos.x = cx + dx / d * r; pos.z = cz + dz / d * r; }
-        else { // centre is inside: leave by the nearest face
-          const l = pos.x - c.minx, rr = c.maxx - pos.x, t = pos.z - c.minz, b = c.maxz - pos.z, m = Math.min(l, rr, t, b);
-          if (m === l) pos.x = c.minx - r; else if (m === rr) pos.x = c.maxx + r; else if (m === t) pos.z = c.minz - r; else pos.z = c.maxz + r;
-        }
+        if (pos.y >= c.y1 - 0.4 || pos.x < c.minx - r || pos.x > c.maxx + r || pos.z < c.minz - r || pos.z > c.maxz + r) continue;
+        const inside = within(c, pos.x, pos.z), d2 = nearest(c, pos.x, pos.z);
+        if (!inside && d2 >= r * r) continue;
+        const d = Math.sqrt(d2) || 1e-4, ux = (pos.x - np[0]) / d, uz = (pos.z - np[1]) / d, s = inside ? -1 : 1;
+        pos.x = np[0] + ux * s * r; pos.z = np[1] + uz * s * r;
       }
     }
-    pos.x = Math.max(WORLD.minX + 5, Math.min(WORLD.maxX - 5, pos.x)); pos.z = Math.max(WORLD.minZ + 5, Math.min(WORLD.maxZ - 5, pos.z));
+    pos.x = Math.max(minX + 6, Math.min(maxX - 6, pos.x)); pos.z = Math.max(minZ + 6, Math.min(maxZ - 6, pos.z));
   };
-  world.inside = (x, y, z) => { for (const c of near(x, z)) if (x > c.minx && x < c.maxx && z > c.minz && z < c.maxz && y < c.y1 && y > c.y0) return true; return false; };
+  world.inside = (x, y, z) => { for (const c of near(x, z)) if (y < c.y1 && within(c, x, z)) return true; return false; };
 
-  // ---- walkway graph ----
-  const nodes = Object.entries(NODES).map(([id, [x, z]]) => ({ id, x, z, next: [] })), byId = Object.fromEntries(nodes.map(n => [n.id, n]));
-  const edges = EDGES.map(e => { const [a, b] = e.split(' ').map(k => byId[k]); a.next.push(b); b.next.push(a); return [a, b]; });
-  world.graph = { nodes, edges };
-
-  // ---- flat ground layers ----
+  // ---- ground layers ----
   const flat = new Batch(), deco = new Batch();
-  const GRASS = '#6d8c4c', LAWN = '#7aa052', WALK = '#c9c0ae', ROAD = '#55565c', LOT = '#626369';
-  flat.rect(-33, 205, 22, 395, 0.03, LAWN); flat.rect(33, 205, 22, 395, 0.03, LAWN);
-  for (const [x, z, w, d] of [[-150, -262, 30, 40], [150, 60, 60, 60], [-10, -480, 0, 0]]) if (w) flat.rect(x, z, w, d, 0.03, LAWN);
-  for (const [x, z, w, d] of ROADS) flat.rect(x, z, w, d, 0.06, ROAD);
-  for (const [x, z, w, d] of ROADS) { // centre dashes
-    if (w > d) for (let k = x - w / 2 + 6; k < x + w / 2; k += 12) flat.rect(k, z, 4, 0.25, 0.09, '#d9cf9a');
-    else if (w > 8) for (let k = z - d / 2 + 6; k < z + d / 2; k += 12) flat.rect(x, k, 0.25, 4, 0.09, '#d9cf9a');
+  const GRASS = '#6d8c4c', LAWN = '#7aa052', WALK = '#cfc7b6', ROAD = '#55565c', LOT = '#5f6066', PLAZA = '#d6cebd';
+  for (const g of D.grass) flat.poly([toPts(g.r)], 0.03, g.k === 'golf_course' ? '#74a04f' : g.k === 'garden' ? '#6f9a52' : LAWN);
+  for (const r of D.parking) flat.poly([toPts(r)], 0.04, LOT);
+  const PITCH = { soccer: '#5f9a4a', baseball: '#6aa04f', softball: '#6aa04f', tennis: '#2f6f8e', pickleball: '#2f6f8e', basketball: '#b5653a', volleyball: '#dcc89a', beachvolleyball: '#dcc89a', multi: '#5f9a4a' };
+  for (const p of D.pitches) { const r = toPts(p.r); flat.poly([r], 0.05, PITCH[p.s] || '#5f9a4a'); flat.line([...r, r[0]], 0.18, 0.075, '#f3f3ee'); if (p.n) world.named.push({ name: `Field ${p.n}`, ring: r }); }
+  for (const r of D.roads) { const p = toPts(r.p); flat.line(p, r.w, 0.06, ROAD);
+    if (r.k === 'secondary' || r.k === 'tertiary') for (let k = 0; k + 1 < p.length; k++) { const dx = p[k + 1][0] - p[k][0], dz = p[k + 1][1] - p[k][1], l = Math.hypot(dx, dz); for (let s = 3; s + 3 < l; s += 11) flat.strip(p[k][0] + dx / l * s, p[k][1] + dz / l * s, p[k][0] + dx / l * (s + 3), p[k][1] + dz / l * (s + 3), 0.2, 0.08, '#d9cf9a'); } }
+  for (const p of D.plazas) { const r = toPts(p.r); flat.poly([r], 0.085, PLAZA); if (p.n) world.named.push({ name: p.n, ring: r }); }
+  for (const w of D.walks) flat.line(toPts(w.p), w.w, w.k === 'crossing' ? 0.09 : 0.1, w.k === 'crossing' ? '#e4e0d6' : w.k === 'steps' ? '#b3ab9b' : w.k === 'cycleway' ? '#bdb6a6' : WALK);
+
+  // ---- water ----
+  const waterTris = [];
+  for (const w of D.water) {
+    const r = toPts(w.r); for (const t of triangulate([r])) waterTris.push(t);
+    if (w.k !== 'swim') { flat.line([...r, r[0]], 0.9, 0.12, '#b7ae9c'); let a = Infinity, b = -Infinity, c = Infinity, d = -Infinity; for (const q of r) { a = Math.min(a, q[0]); b = Math.max(b, q[0]); c = Math.min(c, q[1]); d = Math.max(d, q[1]); } world.pits.push({ ring: r, minx: a, maxx: b, minz: c, maxz: d }); }
+    if (w.n) world.named.push({ name: w.n, ring: r });
   }
-  flat.disc(CIRCLE.x, CIRCLE.z, CIRCLE.r, 0.07, ROAD, 40); flat.disc(CIRCLE.x, CIRCLE.z, CIRCLE.inner, 0.1, LAWN, 32);
-  for (const [x, z, w, d] of LOTS) {
-    flat.rect(x, z, w, d, 0.04, LOT);
-    const rows = Math.max(1, Math.round(d / 17));
-    for (let r = 0; r < rows; r++) { const zz = z - d / 2 + (r + .5) * d / rows; flat.rect(x, zz, w - 6, 0.2, 0.07, '#c9c9c4'); for (let k = x - w / 2 + 4; k < x + w / 2 - 3; k += 2.8) flat.rect(k, zz, 0.14, 10, 0.07, '#c9c9c4'); }
-    // parked cars
-    for (let r = 0; r < rows; r++) for (let k = x - w / 2 + 5.4; k < x + w / 2 - 4; k += 2.8) for (const s of [-1, 1]) if (rand() < .55) {
-      const zz = z - d / 2 + (r + .5) * d / rows + s * 2.9, col = ['#c8c8c8', '#2c2f36', '#8d2f2a', '#3a5a86', '#e7e4dc', '#55595f', '#1f3d2d'][rand() * 7 | 0];
-      deco.box(k, 0.25, zz, 1.8, 0.75, 4.2, col); deco.box(k, 1.0, zz + .2 * s, 1.6, 0.55, 2.2, '#27313a', col);
-    }
-  }
-  for (const [x, z, w, d, c] of PLAZAS) flat.rect(x, z, w, d, 0.085, c);
-  for (const [a, b] of edges) flat.strip(a.x, a.z, b.x, b.z, 4.4, 0.1, WALK);
-  for (const [x, z, w, d, kind] of FIELDS) {
-    if (kind === 'soccer') { flat.rect(x, z, w, d, 0.03, '#5f9a4a'); for (let k = 0; k < 6; k++) flat.rect(x, z - d / 2 + (k + .5) * d / 6, w, d / 12, 0.035, '#69a653'); flat.rect(x, z, w - 4, 0.3, 0.05, '#f3f3ee'); flat.rect(x, z - d / 2 + 2, w - 4, 0.3, 0.05, '#f3f3ee'); flat.rect(x, z + d / 2 - 2, w - 4, 0.3, 0.05, '#f3f3ee'); flat.rect(x - w / 2 + 2, z, 0.3, d - 4, 0.05, '#f3f3ee'); flat.rect(x + w / 2 - 2, z, 0.3, d - 4, 0.05, '#f3f3ee');
-      for (const s of [-1, 1]) { deco.box(x - 3.6, 0, z + s * (d / 2 - 2), 0.15, 2.4, 0.15, '#fff'); deco.box(x + 3.6, 0, z + s * (d / 2 - 2), 0.15, 2.4, 0.15, '#fff'); deco.box(x, 2.4, z + s * (d / 2 - 2), 7.4, 0.15, 0.15, '#fff'); } }
-    else if (kind === 'baseball') { flat.rect(x, z, w, d, 0.03, '#5f9a4a'); flat.disc(x - w * .25, z + d * .25, w * .3, 0.04, '#b98a5c', 24); flat.rect(x - w * .25, z + d * .25, w * .22, w * .22, 0.05, '#5f9a4a'); deco.box(x - w / 2 + 1, 0, z + d / 2 - 1, 14, 5, 0.3, '#4a4f55'); }
-    else if (kind === 'tennis') { flat.rect(x, z, w, d, 0.03, '#2f6f5e'); flat.rect(x, z, w * .6, d * .82, 0.045, '#e87500'); flat.rect(x, z, w * .6, 0.2, 0.06, '#fff'); flat.rect(x, z, 0.2, d * .82, 0.06, '#fff'); deco.box(x, 0, z, w * .64, 1, 0.08, '#e9e9e9'); }
-    else { flat.rect(x, z, w, d, 0.03, '#dcc89a'); deco.box(x, 0, z, 0.1, 2.3, d * .7, '#f1f1f1'); }
-  }
-  // Mall pools
-  const water = [];
-  for (const [x, z, w, d] of POOLS) {
-    flat.rect(x, z, w + 1.6, d + 1.6, 0.12, '#b7ae9c');
-    world.pits.push({ minx: x - w / 2, maxx: x + w / 2, minz: z - d / 2, maxz: z + d / 2 }); water.push([x, z, w, d, 0]);
-  }
-  for (const [x, z, r] of PONDS) {
-    flat.disc(x, z, r + 1, 0.12, '#b7ae9c', 24); world.pits.push({ minx: x - r * .7, maxx: x + r * .7, minz: z - r * .7, maxz: z + r * .7 }); water.push([x, z, r, 0, 1]);
-    deco.box(x, 0, z, 0.8, 1.4, 0.8, '#a8a092'); addCollider(x - .4, x + .4, z - .4, z + .4, 1.4);
-  }
+  const waterMat = new THREE.ShaderMaterial({
+    uniforms: { t: { value: 0 }, sky: { value: new THREE.Color('#6fa8dc') }, deep: { value: new THREE.Color('#1d4a5c') } },
+    vertexShader: 'varying vec3 w; void main(){ vec4 p = modelMatrix*vec4(position,1.); w = p.xyz; gl_Position = projectionMatrix*viewMatrix*p; }',
+    fragmentShader: `uniform float t; uniform vec3 sky, deep; varying vec3 w;
+      void main(){ float a = sin(w.x*1.7+t*1.3)+sin(w.z*2.3-t*1.1)+sin((w.x+w.z)*1.1+t*.7); float f = .5+.5*sin(a*1.6);
+        vec3 c = mix(deep, sky, .42+.2*f); c += smoothstep(.96,1.,f)*.07; gl_FragColor = vec4(c, .93);
+        #include <colorspace_fragment>
+      }`, transparent: true,
+  });
+  { const p = []; for (const t of waterTris) for (const q of t) p.push(q[0], 0.15, q[1]); const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); scene.add(new THREE.Mesh(g, waterMat)); }
 
   // ---- buildings ----
-  const walls = {}; // style -> {p,n,u,i}
-  const wallSide = (st, a, b, h, nx, nz, uo, vo) => {
-    const w = walls[st] ||= { p: [], n: [], u: [], i: [] }, s = STYLES[st], o = w.p.length / 3, len = Math.hypot(b[0] - a[0], b[1] - a[1]);
-    const cols = Math.max(1, Math.round(len / s.cw)), rows = Math.max(1, Math.round(h / s.ch));
+  const walls = {};
+  const wall = (st, a, b, h, uo, vo) => {
+    const dx = b[0] - a[0], dz = b[1] - a[1], len = Math.hypot(dx, dz); if (len < 0.25) return;
+    const w = walls[st] ||= { p: [], n: [], u: [], i: [] }, s = STYLES[st], o = w.p.length / 3, cols = Math.max(len / s.cw, .25) / 8, rows = Math.max(1, Math.round(h / s.ch)) / 8;
     w.p.push(a[0], 0, a[1], b[0], 0, b[1], b[0], h, b[1], a[0], h, a[1]);
-    for (let k = 0; k < 4; k++) w.n.push(nx, 0, nz);
-    w.u.push(uo, vo, uo + cols / 8, vo, uo + cols / 8, vo + rows / 8, uo, vo + rows / 8);
-    w.i.push(o, o + 1, o + 2, o, o + 2, o + 3);
+    for (let k = 0; k < 4; k++) w.n.push(-dz / len, 0, dx / len);
+    w.u.push(uo, vo, uo + cols, vo, uo + cols, vo + rows, uo, vo + rows); w.i.push(o, o + 1, o + 2, o, o + 2, o + 3);
   };
-  for (const [code, name, x, z, w, d, h, st] of BUILDINGS) {
-    const x0 = x - w / 2, x1 = x + w / 2, z0 = z - d / 2, z1 = z + d / 2, s = STYLES[st], uo = (rand() * 8 | 0) / 8, vo = (rand() * 8 | 0) / 8;
-    wallSide(st, [x0, z1], [x1, z1], h, 0, 1, uo, vo); wallSide(st, [x1, z0], [x0, z0], h, 0, -1, uo + .25, vo);
-    wallSide(st, [x1, z1], [x1, z0], h, 1, 0, uo + .5, vo); wallSide(st, [x0, z0], [x0, z1], h, -1, 0, uo + .75, vo);
-    deco.box(x, h, z, w + 0.8, 0.5, d + 0.8, s.roof);
-    if (st !== 'parking') { deco.box(x, 0, z, w + 0.5, 0.7, d + 0.5, '#6f675c'); const dw = Math.min(9, w * .18); deco.box(x, 0, z1 + 0.2, dw, 3.1, 0.5, '#20303a'); deco.box(x, 3.1, z1 + 1.2, dw + 3, 0.3, 3, s.roof); }
-    if (st === 'apt') { deco.box(x, h + .5, z, w * .96, 0.9, d * .7, s.roof); deco.box(x, h + 1.4, z, w * .92, 0.7, d * .36, s.roof); }
-    else if (st !== 'parking' && w > 40) { const n = 1 + (rand() * 3 | 0); for (let k = 0; k < n; k++) deco.box(x + (rand() - .5) * w * .6, h + .5, z + (rand() - .5) * d * .6, 5 + rand() * 6, 1.6 + rand() * 1.5, 4 + rand() * 5, '#9c9a94'); }
-    else if (st === 'parking') for (let k = 0; k < 14; k++) deco.box(x - w / 2 + 6 + (k % 7) * (w - 12) / 6, h + .5, z + (k < 7 ? -1 : 1) * d * .25, 1.8, 1.3, 4.2, ['#c8c8c8', '#2c2f36', '#8d2f2a', '#3a5a86'][k % 4]);
-    addCollider(x0, x1, z0, z1, h + 0.5);
-    if (code) world.labels.push({ code, name, x, z, h });
-    world.labels.named ||= []; world.labels.named.push({ name, x, z, w, d });
+  for (const b of D.buildings) {
+    const rings = b.r.map(toPts).filter(r => r.length >= 3); if (!rings.length) continue;
+    rings.forEach((r, k) => { if ((ringArea(r) > 0) === (k === 0)) r.reverse(); }); // outer walls face out, courtyard walls face in
+    const c = centroid(rings[0]), area = Math.abs(ringArea(rings[0])), st = styleOf(b, c, area), s = STYLES[st], h = b.h, uo = (rand() * 8 | 0) / 8, vo = (rand() * 8 | 0) / 8;
+    for (const r of rings) for (let i = 0; i < r.length; i++) wall(st, r[i], r[(i + 1) % r.length], h, uo + i * .125, vo);
+    let bx0 = Infinity, bx1 = -Infinity, bz0 = Infinity, bz1 = -Infinity; for (const q of rings[0]) { bx0 = Math.min(bx0, q[0]); bx1 = Math.max(bx1, q[0]); bz0 = Math.min(bz0, q[1]); bz1 = Math.max(bz1, q[1]); }
+    // a hip roof only suits compact footprints; L- and U-shaped blocks get a flat one
+    const pitched = /^house|apt/.test(st) && rings.length === 1 && area < 1400 && rings[0].length <= 12 && area > (bx1 - bx0) * (bz1 - bz0) * 0.72 && inRing(c[0], c[1], rings[0]);
+    if (pitched) { const rise = Math.min(3.2, Math.sqrt(area) * 0.16), r = rings[0], top = [c[0], h + rise, c[1]]; for (let i = 0; i < r.length; i++) { const p = r[i], q = r[(i + 1) % r.length]; deco.tri([q[0], h, q[1]], [p[0], h, p[1]], top, s.roof); } }
+    else { deco.poly(rings, h, s.roof);
+      if (area > 900 && st !== 'parking') for (let k = 0, n = 1 + (rand() * 3 | 0); k < n; k++) { const x = c[0] + (rand() - .5) * Math.sqrt(area) * .5, z = c[1] + (rand() - .5) * Math.sqrt(area) * .5; if (inRing(x, z, rings[0]) && !rings.slice(1).some(r => inRing(x, z, r))) deco.box(x, h, z, 4 + rand() * 5, 1.4 + rand() * 1.4, 4 + rand() * 4, '#9c9a94'); } }
+    const code = b.c || (CODES.find(([re]) => re.test(b.n || '')) || [])[1];
+    addCollider(rings, h, b.n);
+    if (b.n && !/^\d+$/.test(b.n)) world.named.push({ name: b.n, ring: rings[0], pad: 9 });
+    if (code && world.onCampus(c[0], c[1])) world.labels.push({ code, name: b.n, x: c[0], z: c[1], h });
   }
-  // Landmark massing on top of the generic boxes
-  deco.box(0, 20.5, -75, 88, 5, 78, '#cfc7b8', '#9a958a');                                   // McDermott's overhanging top floors
-  deco.box(85, 18.5, -175, 60, 5, 40, '#f0ede6', '#b9b5ab'); deco.box(40, 0, -138, 30, 9, 4, '#e87500'); // ATEC upper volume + orange entry wall
-  deco.box(165, 12.5, -45, 40, 4, 50, '#f4f1ea', '#b9b5ab'); deco.box(124, 5, -45, 6, 0.4, 60, '#e9e6df'); // Student Union clerestory + canopy
-  for (const zz of [-70, -45, -20]) deco.box(122, 0, zz, 0.4, 5, 0.4, '#d8d5cd');
-  deco.box(-80, 20.5, -440, 124, 0.6, 64, '#7d8a8c');
-  deco.box(300, 18.5, 262, 50, 6, 60, '#7f9aa8', '#8a9094');                                   // JSOM atrium
+  // canopies and shelters: a slab on posts
+  for (const r of D.roofs) {
+    const rings = r.r.map(toPts).filter(q => q.length >= 3); if (!rings.length) continue; const h = r.n === 'The Plinth' ? 7 : r.h, o = rings[0];
+    deco.poly(rings, h + 0.3, '#e9e6df'); for (const [a, b, c] of triangulate(rings)) deco.tri([a[0], h, a[1]], [c[0], h, c[1]], [b[0], h, b[1]], '#d8d4cb', [0, -1, 0]);
+    for (const q of rings) for (let i = 0; i < q.length; i++) { const a = q[i], b = q[(i + 1) % q.length]; deco.quad([a[0], h, a[1]], [b[0], h, b[1]], [b[0], h + .3, b[1]], [a[0], h + .3, a[1]], '#dedad1'); deco.quad([b[0], h, b[1]], [a[0], h, a[1]], [a[0], h + .3, a[1]], [b[0], h + .3, b[1]], '#dedad1'); }
+    const c = centroid(o), step = Math.max(1, Math.ceil(o.length / 8)); for (let i = 0; i < o.length; i += step) { const x = o[i][0] + (c[0] - o[i][0]) * .08, z = o[i][1] + (c[1] - o[i][1]) * .08; deco.box(x, 0, z, 0.3, h, 0.3, '#d8d5cd'); }
+    if (r.n && !/Mail|Texaco/.test(r.n)) world.named.unshift({ name: r.n, ring: o });
+  }
 
-  // The Plinth: a raised lawn terrace with steps on its south and west edges
-  { const { x, z, w, d, h } = PLINTH, C = '#d6cebd';
-    deco.box(x, 0, z, w, h, d, C, '#cfc6b4'); addCollider(x - w / 2, x + w / 2, z - d / 2, z + d / 2, h);
-    flat.rect(x, z, w - 14, d - 14, h + 0.02, LAWN);
-    for (let k = 1; k <= 3; k++) { const hh = h - k * 0.3, off = k * 0.9;
-      deco.box(x, 0, z + d / 2 + off - .45, w, hh, 0.9, C); addCollider(x - w / 2, x + w / 2, z + d / 2 + off - .9, z + d / 2 + off, hh);
-      deco.box(x - w / 2 - off + .45, 0, z, 0.9, hh, d, C); addCollider(x - w / 2 - off, x - w / 2 - off + .9, z - d / 2, z + d / 2, hh); }
-    for (const [bx, bz] of [[-16, -12], [16, -12], [-16, 12], [16, 12]]) { deco.box(x + bx, h, z + bz, 5, 0.45, 1.2, '#a89f8f'); }
-    deco.box(x, h, z - d / 2 + 3, 30, 0.5, 2.4, '#bdb4a2'); // stage edge
+  // ---- walking graph: mapped footpaths, minus anything that runs through a building ----
+  const gn = D.graph.nodes, ge = D.graph.edges, all = [];
+  for (let k = 0; k < gn.length; k += 2) all.push({ x: gn[k], z: gn[k + 1], next: [], ok: !world.inside(gn[k], 1, gn[k + 1]) });
+  for (let k = 0; k < ge.length; k += 2) { const a = all[ge[k]], b = all[ge[k + 1]]; if (!a.ok || !b.ok) continue; let clear = true; for (const t of [.25, .5, .75]) if (world.inside(a.x + (b.x - a.x) * t, 1, a.z + (b.z - a.z) * t)) clear = false; if (clear) { a.next.push(b); b.next.push(a); } }
+  let nodes = []; for (const s0 of all) { if (s0.seen || !s0.ok) continue; const comp = [], stack = [s0]; s0.seen = true; while (stack.length) { const u = stack.pop(); comp.push(u); for (const v of u.next) if (!v.seen) { v.seen = true; stack.push(v); } } if (comp.length > nodes.length) nodes = comp; }
+  world.graph = { nodes };
+  world.nearestNode = (x, z) => { let best = nodes[0], bd = Infinity; for (const n of nodes) { const d = (n.x - x) ** 2 + (n.z - z) ** 2; if (d < bd) { bd = d; best = n; } } return best; };
+
+  // ---- small things ----
+  const B = D.benches; for (let k = 0; k < B.length; k += 2) { deco.box(B[k], FLOOR, B[k + 1], 1.7, 0.42, 0.5, '#8a7a66'); }
+  const F = D.flags; for (let k = 0; k < F.length; k += 2) { deco.box(F[k], 0, F[k + 1], 0.12, 10, 0.12, '#c9c9c9'); deco.box(F[k] + 0.85, 8.6, F[k + 1], 1.6, 1, 0.05, k % 6 === 0 ? '#e87500' : k % 6 === 2 ? '#154734' : '#f2efe8'); }
+
+  // ---- landmarks from the map's points of interest ----
+  const steel = new THREE.MeshLambertMaterial({ color: '#4a3a34' }), bronze = '#7a5a3a';
+  const figure = (x, z, base, col) => { deco.box(x, 0, z, 1.2, base, 1.2, '#a8a092'); deco.box(x - .12, base, z, .16, .8, .18, col); deco.box(x + .12, base, z, .16, .8, .18, col); deco.box(x, base + .8, z, .46, .62, .26, col); deco.box(x, base + 1.42, z, .26, .26, .26, col); deco.box(x - .3, base + .85, z, .12, .55, .14, col); deco.box(x + .34, base + 1.3, z, .12, .6, .14, col); addBox(x, z, .6, .6, base + 1.7); };
+  for (const p of D.pois) {
+    const q = { x: p.x, y: FLOOR, z: p.z }; if (p.k !== 'food') world.collide(q, 1.5); // a few are mapped just inside a wall
+    const { x, z } = q, { n, k } = p;
+    if (n === 'Love Jack') { const jack = new THREE.Group(); for (const r of [[0, 0, 0], [0, 0, Math.PI / 2], [Math.PI / 2, 0, 0]]) { const m = new THREE.Mesh(new THREE.BoxGeometry(0.5, 6.4, 0.5), steel); m.rotation.set(...r); m.castShadow = true; jack.add(m); } jack.rotation.set(0.62, 0.4, 0.78); jack.position.set(x, 2.5, z); scene.add(jack); addBox(x, z, .7, .7, 5); }
+    else if (n === 'Temoc') { figure(x, z, 1.4, bronze); deco.box(x, 3.1, z, .34, .5, .3, '#e87500'); deco.box(x, 3.6, z - .1, .2, .4, .2, '#ffa53c'); }
+    else if (k === 'statue') figure(x, z, 0.5, bronze);
+    else if (k === 'sculpture') { const m = new THREE.Mesh(new THREE.TorusKnotGeometry(1.1, 0.22, 48, 6, 2, 3), new THREE.MeshLambertMaterial({ color: ['#b3472c', '#3a4a52', '#c9c4b8'][hash(x, z) * 3 | 0], flatShading: true })); m.position.set(x, 2.3, z); m.rotation.set(hash(x, 1) * 3, hash(z, 2) * 3, 0); m.castShadow = true; scene.add(m); deco.box(x, 0, z, 1.4, 0.7, 1.4, '#a8a092'); addBox(x, z, .7, .7, 3.5); }
+    else if (k === 'memorial' || k === 'monument') { if (/Fountain/.test(n)) { flat.disc(x, z, 2.6, 0.16, '#3d7890', 20); deco.box(x, 0, z, 0.7, 1.3, 0.7, '#a8a092'); addBox(x, z, .35, .35, 1.3); } else { deco.box(x, 0, z, 1.1, 1.1, 0.4, '#8f887c'); addBox(x, z, .55, .2, 1.1); } }
+    else if (k === 'fountain') { flat.disc(x, z, 3.2, 0.16, '#3d7890', 20); deco.box(x, 0, z, 0.8, 1.5, 0.8, '#a8a092'); addBox(x, z, .4, .4, 1.5); }
+    if (n) world.named.unshift({ name: n, x, z, pad: k === 'food' ? 7 : 11 });
   }
-  // Trellis
-  { const { x, z, w, d } = TRELLIS;
-    for (let ix = 0; ix < 5; ix++) for (let iz = 0; iz < 3; iz++) { const px = x - w / 2 + ix * w / 4, pz = z - d / 2 + iz * d / 2; deco.box(px, 0, pz, 0.35, 4.4, 0.35, '#e9e6df'); addCollider(px - .2, px + .2, pz - .2, pz + .2, 4.4); }
-    for (let iz = 0; iz < 3; iz++) deco.box(x, 4.4, z - d / 2 + iz * d / 2, w + 2, 0.3, 0.3, '#e9e6df');
-    for (let k = 0; k <= 22; k++) deco.box(x - w / 2 + k * w / 22, 4.7, z, 0.14, 0.22, d + 2, '#f3f1ec');
-  }
-  // Chess Plaza
-  { const { x, z, size } = CHESS, s = size / 8;
+  const find = name => world.named.find(a => a.name === name), at = a => a ? (a.ring ? centroid(a.ring) : [a.x, a.z]) : null;
+  const chess = at(find('Chess Plaza'));
+  if (chess) { const [x, z] = chess, size = 9.6, s = size / 8;
     for (let i = 0; i < 8; i++) for (let j = 0; j < 8; j++) flat.rect(x - size / 2 + (i + .5) * s, z - size / 2 + (j + .5) * s, s, s, 0.12, (i + j) % 2 ? '#3d3a36' : '#ece6d8');
-    const piece = (i, j, c, tall) => { const px = x - size / 2 + (i + .5) * s, pz = z - size / 2 + (j + .5) * s; deco.box(px, 0.05, pz, .7, .15, .7, c); deco.box(px, .2, pz, .42, tall, .42, c); deco.box(px, .2 + tall, pz, .6, .3, .6, c); };
-    for (const [i, j, t] of [[0, 0, 1], [4, 0, 1.4], [3, 0, 1.3], [2, 1, .7], [5, 1, .7], [6, 2, .9], [1, 2, .7]]) piece(i, j, '#f1ede4', t);
-    for (const [i, j, t] of [[7, 7, 1], [4, 7, 1.4], [3, 7, 1.3], [2, 6, .7], [5, 5, .7], [1, 5, .9], [6, 6, .7]]) piece(i, j, '#2a2826', t);
-  }
-  // Benches and planters down the Mall
-  for (let zz = 60; zz < 390; zz += 30) for (const sx of [-21, 21]) { deco.box(sx, 0, zz, 0.6, 0.45, 2.2, '#8a7a66'); }
-  // Entrance monuments
-  deco.box(0, 0, 846, 16, 2.2, 1.4, '#e87500', '#c96500'); addCollider(-8, 8, 845.3, 846.7, 2.2);
-  deco.box(0, 0, 846, 18, 0.5, 2.4, '#cfc6b4');
+    const piece = (i, j, c, tall) => { const px = x - size / 2 + (i + .5) * s, pz = z - size / 2 + (j + .5) * s; deco.box(px, 0.1, pz, .6, .14, .6, c); deco.box(px, .24, pz, .36, tall, .36, c); deco.box(px, .24 + tall, pz, .52, .26, .52, c); };
+    for (const [i, j, t] of [[0, 0, .9], [4, 0, 1.2], [3, 0, 1.1], [2, 1, .6], [5, 1, .6], [6, 2, .8], [1, 2, .6]]) piece(i, j, '#f1ede4', t);
+    for (const [i, j, t] of [[7, 7, .9], [4, 7, 1.2], [3, 7, 1.1], [2, 6, .6], [5, 5, .6], [1, 5, .8], [6, 6, .6]]) piece(i, j, '#2a2826', t); }
+  const rocks = at(find('Rock Garden'));
+  if (rocks) [['#e87500', -2.6, 0, 1.3], ['#154734', 0, 1, 1.6], ['#f2efe8', 2.8, -0.4, 1.2]].forEach(([c, ox, oz, r], k) => {
+    const m = new THREE.Mesh(new THREE.DodecahedronGeometry(r, 0), new THREE.MeshLambertMaterial({ color: c, flatShading: true }));
+    m.position.set(rocks[0] + ox, r * .62, rocks[1] + oz); m.rotation.set(k, k * 2.1, k * .7); m.scale.y = .8; m.castShadow = true; scene.add(m); addBox(rocks[0] + ox, rocks[1] + oz, r * .7, r * .7, r * 1.25); });
 
-  // Richardson beyond the campus edge: low filler blocks, never reachable
-  for (let k = 0; k < 420; k++) {
-    const side = k % 4, t = rand() * 2 - 1, far = 60 + rand() * 420;
-    const x = side === 0 ? WORLD.minX - far : side === 1 ? WORLD.maxX + far : t * 1300, z = side === 2 ? WORLD.minZ - far : side === 3 ? WORLD.maxZ + far : 100 + t * 1300;
-    const h = rand() < .06 ? 14 + rand() * 30 : 4 + rand() * 5, w = 10 + rand() * 14;
-    deco.box(x, 0, z, w, h, 10 + rand() * 12, ['#cdbfa5', '#b9a98f', '#a8b0b5', '#c4b8a8'][k % 4], '#7d6a5a');
-  }
+  // ---- parked cars ----
+  { const n = D.cars.length, body = new THREE.InstancedMesh(new THREE.BoxGeometry(1.8, 0.75, 4.2), new THREE.MeshLambertMaterial(), n), cab = new THREE.InstancedMesh(new THREE.BoxGeometry(1.6, 0.55, 2.2), new THREE.MeshLambertMaterial({ color: '#27313a' }), n);
+    const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), V = new THREE.Vector3(), S = new THREE.Vector3(1, 1, 1), Y = new THREE.Vector3(0, 1, 0), C = new THREE.Color(), cols = ['#c8c8c8', '#2c2f36', '#8d2f2a', '#3a5a86', '#e7e4dc', '#55595f', '#1f3d2d'];
+    D.cars.forEach(([x, z, a, ci], k) => { Q.setFromAxisAngle(Y, a); M.compose(V.set(x, 0.62, z), Q, S); body.setMatrixAt(k, M); body.setColorAt(k, C.set(cols[ci])); M.compose(V.set(x, 1.27, z), Q, S); cab.setMatrixAt(k, M);
+      const c = Math.cos(a), s = Math.sin(a), pt = (lx, lz) => [x + lx * c + lz * s, z - lx * s + lz * c]; addCollider([[pt(-.9, -2.1), pt(.9, -2.1), pt(.9, 2.1), pt(-.9, 2.1)]], 1.5); });
+    body.castShadow = cab.castShadow = true; scene.add(body, cab); }
 
-  const groundG = new THREE.PlaneGeometry(5600, 5600, 56, 56); groundG.rotateX(-Math.PI / 2);
-  const ground = new THREE.Mesh(groundG, new THREE.MeshLambertMaterial({ color: GRASS, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 8 })); ground.position.set(0, 0, 100); ground.receiveShadow = true; scene.add(ground);
+  // ---- blocked-area mask (1 px = 2 m) for scattering trees and extra lamps ----
+  const MS = 0.5, mw = Math.ceil((maxX - minX) * MS), mh = Math.ceil((maxZ - minZ) * MS), mc = document.createElement('canvas'); mc.width = mw; mc.height = mh;
+  const mg = mc.getContext('2d', { willReadFrequently: true }); mg.scale(MS, MS); mg.translate(-minX, -minZ); mg.fillStyle = mg.strokeStyle = '#fff'; mg.lineCap = mg.lineJoin = 'round';
+  const path = r => { mg.beginPath(); r.forEach((q, i) => i ? mg.lineTo(q[0], q[1]) : mg.moveTo(q[0], q[1])); };
+  const fillRing = (f, pad) => { path(toPts(f)); mg.closePath(); mg.fill(); if (pad) { mg.lineWidth = pad; mg.stroke(); } };
+  for (const b of D.buildings) fillRing(b.r[0], 9); for (const r of D.roofs) fillRing(r.r[0], 4); for (const r of D.parking) fillRing(r, 3);
+  for (const w of D.water) fillRing(w.r, 5); for (const p of D.pitches) fillRing(p.r, 4); for (const p of D.plazas) fillRing(p.r, 3);
+  for (const r of D.roads) { path(toPts(r.p)); mg.lineWidth = r.w + 7; mg.stroke(); } for (const w of D.walks) { path(toPts(w.p)); mg.lineWidth = w.w + 4.5; mg.stroke(); }
+  const mask = mg.getImageData(0, 0, mw, mh).data;
+  const blocked = (x, z) => { const px = Math.floor((x - minX) * MS), pz = Math.floor((z - minZ) * MS); return px < 0 || pz < 0 || px >= mw || pz >= mh || mask[(pz * mw + px) * 4] > 60; };
+
+  // ---- trees ----
+  const trees = [], T = D.trees;
+  for (let k = 0; k < T.length; k += 2) trees.push([T[k], T[k + 1], hash(T[k], T[k + 1]) < .45 ? 1 : 0]);
+  for (const f of D.woods) { const r = toPts(f); let a = Infinity, b = -Infinity, c = Infinity, d = -Infinity; for (const q of r) { a = Math.min(a, q[0]); b = Math.max(b, q[0]); c = Math.min(c, q[1]); d = Math.max(d, q[1]); } const n = Math.min(260, (b - a) * (d - c) / 70); for (let k = 0; k < n; k++) { const x = a + rand() * (b - a), z = c + rand() * (d - c); if (inRing(x, z, r) && !blocked(x, z)) trees.push([x, z, 0]); } }
+  for (let k = 0, n = trees.length; k < 9000 && trees.length < n + 2300; k++) { const x = minX + 8 + rand() * (maxX - minX - 16), z = minZ + 8 + rand() * (maxZ - minZ - 16); if (blocked(x, z)) continue; if (!world.onCampus(x, z) && rand() < .45) continue; trees.push([x, z, rand() < .16 ? 1 : rand() < .22 ? 2 : 0]); }
+  const trunks = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.16, 0.3, 1, 6), new THREE.MeshLambertMaterial({ color: '#5b4636' }), trees.length);
+  const canopy = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1), new THREE.MeshLambertMaterial({ flatShading: true }), trees.length * 2);
+  const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), V = new THREE.Vector3(), S = new THREE.Vector3(), C = new THREE.Color();
+  trees.forEach(([x, z, kind], k) => {
+    const th = kind === 1 ? 3.4 + rand() : kind === 2 ? 2.6 + rand() : 3.6 + rand() * 1.6, r = kind === 1 ? 2.3 + rand() * .6 : kind === 2 ? 2 + rand() : 3.6 + rand() * 2.2;
+    M.compose(V.set(x, th / 2, z), Q.identity(), S.set(1, th, 1)); trunks.setMatrixAt(k, M);
+    Q.setFromEuler(new THREE.Euler(rand() * 6, rand() * 6, rand() * 6));
+    const hy = kind === 1 ? r * 1.5 : r * .78;
+    M.compose(V.set(x, th + hy * .85, z), Q, S.set(r, hy, r)); canopy.setMatrixAt(k * 2, M);
+    M.compose(V.set(x + (rand() - .5) * r, th + hy * (kind === 1 ? 1.5 : 1.25), z + (rand() - .5) * r), Q, S.set(r * .62, hy * .6, r * .62)); canopy.setMatrixAt(k * 2 + 1, M);
+    const base = kind === 1 ? [0.30, 0.55, 0.20] : kind === 2 ? [0.2, 0.5, 0.38] : [0.27, 0.45, 0.27];
+    C.setHSL(base[0] + (rand() - .5) * .05, base[1] + (rand() - .5) * .1, base[2] + (rand() - .5) * .07); canopy.setColorAt(k * 2, C); C.offsetHSL(0, 0, .04); canopy.setColorAt(k * 2 + 1, C);
+    addBox(x, z, .3, .3, 20);
+  });
+  trunks.castShadow = canopy.castShadow = true; canopy.receiveShadow = true; scene.add(trunks, canopy); world.treeCount = trees.length;
+
+  // ---- lamps: the mapped ones, plus fill-in along campus paths that have none nearby ----
+  const lamps = [], lg = new Map(), lk = (x, z) => Math.floor(x / 30) * 8192 + Math.floor(z / 30);
+  const lampNear = (x, z) => { for (let ox = -1; ox <= 1; ox++) for (let oz = -1; oz <= 1; oz++) for (const q of lg.get(lk(x + ox * 30, z + oz * 30)) || []) if ((q[0] - x) ** 2 + (q[1] - z) ** 2 < 28 * 28) return true; return false; };
+  const addLamp = (x, z) => { const q = [x, z]; lamps.push(q); const k = lk(x, z); if (!lg.has(k)) lg.set(k, []); lg.get(k).push(q); };
+  for (let k = 0; k < D.lamps.length; k += 2) addLamp(D.lamps[k], D.lamps[k + 1]);
+  for (const w of D.walks) { if (w.k === 'crossing' || lamps.length > 1500) continue; const p = toPts(w.p); let acc = 20; for (let k = 0; k + 1 < p.length; k++) { const dx = p[k + 1][0] - p[k][0], dz = p[k + 1][1] - p[k][1], l = Math.hypot(dx, dz) || 1; acc += l; if (acc < 38) continue; acc = 0; const x = p[k][0] + dx / 2 - dz / l * (w.w / 2 + .7), z = p[k][1] + dz / 2 + dx / l * (w.w / 2 + .7); if (world.onCampus(x, z) && !lampNear(x, z) && !world.inside(x, 1, z)) addLamp(x, z); } }
+  const posts = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.06, 0.09, 4.2, 5), new THREE.MeshLambertMaterial({ color: '#2b2d33' }), lamps.length);
+  const bulbMat = new THREE.MeshBasicMaterial({ color: '#fff1cf' }), bulbs = new THREE.InstancedMesh(new THREE.BoxGeometry(0.42, 0.3, 0.42), bulbMat, lamps.length);
+  const glowTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d'), r = g.createRadialGradient(64, 64, 0, 64, 64, 64); r.addColorStop(0, 'rgba(255,214,150,1)'); r.addColorStop(.35, 'rgba(255,190,110,.42)'); r.addColorStop(1, 'rgba(255,170,90,0)'); g.fillStyle = r; g.fillRect(0, 0, 128, 128); return new THREE.CanvasTexture(c); })();
+  const poolMat = new THREE.MeshBasicMaterial({ map: glowTex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0, fog: false });
+  const pg = new THREE.PlaneGeometry(1, 1); pg.rotateX(-Math.PI / 2);
+  const glow = new THREE.InstancedMesh(pg, poolMat, lamps.length), haloPos = [];
+  lamps.forEach(([x, z], k) => { M.compose(V.set(x, 2.1, z), Q.identity(), S.set(1, 1, 1)); posts.setMatrixAt(k, M); M.compose(V.set(x, 4.3, z), Q, S); bulbs.setMatrixAt(k, M); M.compose(V.set(x, 0.2, z), Q, S.set(17, 1, 17)); glow.setMatrixAt(k, M); haloPos.push(x, 4.3, z); });
+  const hg = new THREE.BufferGeometry(); hg.setAttribute('position', new THREE.Float32BufferAttribute(haloPos, 3));
+  const haloMat = new THREE.PointsMaterial({ map: glowTex, size: 5, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0, sizeAttenuation: true, fog: false });
+  const halos = new THREE.Points(hg, haloMat); glow.renderOrder = 2; halos.renderOrder = 3; halos.frustumCulled = glow.frustumCulled = false; scene.add(posts, bulbs, glow, halos);
+
+  // ---- meshes ----
+  const groundG = new THREE.PlaneGeometry(6400, 6400, 64, 64); groundG.rotateX(-Math.PI / 2);
+  const ground = new THREE.Mesh(groundG, new THREE.MeshLambertMaterial({ color: GRASS, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 8 })); ground.position.set((minX + maxX) / 2, 0, (minZ + maxZ) / 2); ground.receiveShadow = true; scene.add(ground);
   const flatMesh = flat.mesh(new THREE.MeshLambertMaterial({ vertexColors: true })); flatMesh.receiveShadow = true; scene.add(flatMesh);
   const decoMesh = deco.mesh(new THREE.MeshLambertMaterial({ vertexColors: true })); decoMesh.castShadow = decoMesh.receiveShadow = true; scene.add(decoMesh);
   for (const st in walls) {
@@ -243,154 +337,68 @@ export function buildWorld(scene) {
     world.nightMats.push(mat); const m = new THREE.Mesh(g, mat); m.castShadow = m.receiveShadow = true; scene.add(m);
   }
 
-  // ---- water ----
-  const waterMat = new THREE.ShaderMaterial({
-    uniforms: { t: { value: 0 }, sky: { value: new THREE.Color('#6fa8dc') }, deep: { value: new THREE.Color('#1d4a5c') } },
-    vertexShader: 'varying vec3 w; void main(){ vec4 p = modelMatrix*vec4(position,1.); w = p.xyz; gl_Position = projectionMatrix*viewMatrix*p; }',
-    fragmentShader: `uniform float t; uniform vec3 sky, deep; varying vec3 w;
-      void main(){ float a = sin(w.x*1.7+t*1.3)+sin(w.z*2.3-t*1.1)+sin((w.x+w.z)*1.1+t*.7); float f = .5+.5*sin(a*1.6);
-        vec3 c = mix(deep, sky, .4+.3*f); c += smoothstep(.95,1.,f)*.14; gl_FragColor = vec4(c, .93);
-        #include <colorspace_fragment>
-      }`, transparent: true,
-  });
-  for (const [x, z, a, b, round] of water) {
-    const m = new THREE.Mesh(round ? new THREE.CircleGeometry(a, 24) : new THREE.PlaneGeometry(a, b), waterMat);
-    m.rotation.x = -Math.PI / 2; m.position.set(x, 0.15, z); scene.add(m);
-  }
-  world.waterMat = waterMat;
-
-  // ---- sculptures ----
-  const steel = new THREE.MeshLambertMaterial({ color: '#4a3a34' });
-  const jack = new THREE.Group(); // Love Jack: three crossed I-beams
-  for (const r of [[0, 0, 0], [0, 0, Math.PI / 2], [Math.PI / 2, 0, 0]]) { const b = new THREE.Mesh(new THREE.BoxGeometry(0.5, 6.4, 0.5), steel); b.rotation.set(...r); b.castShadow = true; jack.add(b); }
-  jack.rotation.set(0.62, 0.4, 0.78); jack.position.set(LOVEJACK.x, 2.5, LOVEJACK.z); scene.add(jack);
-  addCollider(LOVEJACK.x - .7, LOVEJACK.x + .7, LOVEJACK.z - .7, LOVEJACK.z + .7, 5);
-  [['#e87500', -3.2, 0, 1.7], ['#154734', 0, 1.2, 2.0], ['#f2efe8', 3.4, -0.4, 1.5]].forEach(([c, ox, oz, r], k) => {
-    const m = new THREE.Mesh(new THREE.DodecahedronGeometry(r, 0), new THREE.MeshLambertMaterial({ color: c, flatShading: true }));
-    m.position.set(ROCKS.x + ox, r * .62, ROCKS.z + oz); m.rotation.set(k, k * 2.1, k * .7); m.scale.y = .8; m.castShadow = true; scene.add(m);
-    addCollider(ROCKS.x + ox - r * .7, ROCKS.x + ox + r * .7, ROCKS.z + oz - r * .7, ROCKS.z + oz + r * .7, r * 1.25);
-  });
-  const sign = (text, x, y, z, w, h, ry, bg = '#e87500') => {
-    const c = document.createElement('canvas'); c.width = 1024; c.height = Math.round(1024 * h / w); const g = c.getContext('2d');
-    g.fillStyle = bg; g.fillRect(0, 0, c.width, c.height); g.fillStyle = '#fff'; g.font = `600 ${c.height * .5}px Inter, system-ui, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(text, c.width / 2, c.height * .54);
-    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
-    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshLambertMaterial({ map: t, emissive: 0xffffff, emissiveMap: t, emissiveIntensity: .25 }));
-    m.position.set(x, y, z); m.rotation.y = ry; scene.add(m);
-  };
-  sign('THE UNIVERSITY OF TEXAS AT DALLAS', 0, 1.2, 846.72, 15.4, 1.6, 0); sign('THE UNIVERSITY OF TEXAS AT DALLAS', 0, 1.2, 845.28, 15.4, 1.6, Math.PI);
-  sign('ATEC', 40, 5.5, -135.95, 12, 4, 0);
-
-  // ---- trees ----
-  const blockers = [];
-  for (const [, , x, z, w, d] of BUILDINGS) blockers.push([x, z, w + 10, d + 10]);
-  for (const a of [ROADS, LOTS, FIELDS, POOLS, PLAZAS]) for (const [x, z, w, d] of a) blockers.push([x, z, w + 5, d + 5]);
-  blockers.push([PLINTH.x, PLINTH.z, PLINTH.w + 8, PLINTH.d + 8], [CIRCLE.x, CIRCLE.z, 66, 66], [ROCKS.x, ROCKS.z, 20, 14]);
-  const blocked = (x, z) => {
-    for (const [bx, bz, w, d] of blockers) if (Math.abs(x - bx) < w / 2 && Math.abs(z - bz) < d / 2) return true;
-    for (const [a, b] of edges) { const dx = b.x - a.x, dz = b.z - a.z, t = Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / (dx * dx + dz * dz))); if (Math.hypot(x - a.x - dx * t, z - a.z - dz * t) < 5) return true; }
-    return false;
-  };
-  const trees = [];
-  for (let z = 46; z < 398; z += 10.5) if (![120, 210, 300].some(c => Math.abs(z - c) < 4.5)) for (const sx of [-13.5, 13.5]) trees.push([sx, z, 1]);          // magnolia allée
-  for (let z = 540; z < 840; z += 15) for (const sx of [0, -30, 30]) trees.push([sx, z + (sx ? 7 : 0), 0]); // University Parkway oaks
-  for (let k = 0; k < 8; k++) trees.push([CIRCLE.x + Math.cos(k * .785) * 9, CIRCLE.z + Math.sin(k * .785) * 9, 1]);
-  for (let k = 0; k < 2600 && trees.length < 1150; k++) {
-    const x = -690 + rand() * 1380, z = -530 + rand() * 1390; if (blocked(x, z)) continue;
-    trees.push([x, z, rand() < .18 ? 1 : rand() < .25 ? 2 : 0]);
-  }
-  for (const [rx, rz, rw, rd] of ROADS.slice(0, 5)) { const n = Math.max(rw, rd) / 22 | 0; for (let k = 0; k < n; k++) { const t = (k + .5) / n - .5, s = k % 2 ? 1 : -1; const x = rw > rd ? rx + t * rw : rx + s * (rw / 2 + 7), z = rw > rd ? rz + s * (rd / 2 + 7) : rz + t * rd; if (!blocked(x, z)) trees.push([x, z, 0]); } }
-  const trunkG = new THREE.CylinderGeometry(0.16, 0.3, 1, 6), canG = new THREE.IcosahedronGeometry(1, 1);
-  const trunks = new THREE.InstancedMesh(trunkG, new THREE.MeshLambertMaterial({ color: '#5b4636' }), trees.length);
-  const canopy = new THREE.InstancedMesh(canG, new THREE.MeshLambertMaterial({ flatShading: true }), trees.length * 2);
-  const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), V = new THREE.Vector3(), S = new THREE.Vector3(), C = new THREE.Color();
-  trees.forEach(([x, z, kind], k) => {
-    const th = kind === 1 ? 2.2 + rand() : kind === 2 ? 1.6 + rand() : 3 + rand() * 1.6, r = kind === 1 ? 2.3 + rand() * .6 : kind === 2 ? 2 + rand() : 4 + rand() * 2.2;
-    M.compose(V.set(x, th / 2, z), Q.identity(), S.set(1, th, 1)); trunks.setMatrixAt(k, M);
-    Q.setFromEuler(new THREE.Euler(rand() * 6, rand() * 6, rand() * 6));
-    const hy = kind === 1 ? r * 1.5 : r * .78;
-    M.compose(V.set(x, th + hy * .75, z), Q, S.set(r, hy, r)); canopy.setMatrixAt(k * 2, M);
-    M.compose(V.set(x + (rand() - .5) * r, th + hy * (kind === 1 ? 1.5 : 1.25), z + (rand() - .5) * r), Q, S.set(r * .62, hy * .6, r * .62)); canopy.setMatrixAt(k * 2 + 1, M);
-    const base = kind === 1 ? [0.30, 0.55, 0.20] : kind === 2 ? [0.2, 0.5, 0.38] : [0.27, 0.45, 0.27];
-    C.setHSL(base[0] + (rand() - .5) * .05, base[1] + (rand() - .5) * .1, base[2] + (rand() - .5) * .07); canopy.setColorAt(k * 2, C);
-    C.offsetHSL(0, 0, .04); canopy.setColorAt(k * 2 + 1, C);
-    addCollider(x - .3, x + .3, z - .3, z + .3, 20);
-  });
-  trunks.castShadow = canopy.castShadow = true; canopy.receiveShadow = true; scene.add(trunks, canopy);
-  world.treeCount = trees.length;
-
-  // ---- lamps ----
-  const lamps = [];
-  for (const [a, b] of edges) { const l = Math.hypot(b.x - a.x, b.z - a.z), n = Math.max(1, Math.round(l / 34)); for (let k = 0; k < n; k++) { const t = (k + .5) / n, s = k % 2 ? 1 : -1; lamps.push([a.x + (b.x - a.x) * t - (b.z - a.z) / l * 3.1 * s, a.z + (b.z - a.z) * t + (b.x - a.x) / l * 3.1 * s]); } }
-  for (let z = 50; z < 400; z += 35) lamps.push([-22.5, z], [22.5, z + 17]);
-  for (const [x, z, w, d] of LOTS) for (let ix = 0; ix < Math.round(w / 45); ix++) for (let iz = 0; iz < Math.round(d / 45); iz++) lamps.push([x - w / 2 + (ix + .5) * w / Math.round(w / 45), z - d / 2 + (iz + .5) * d / Math.round(d / 45)]);
-  const usable = lamps.filter(([x, z]) => !world.inside(x, 1, z));
-  const posts = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.06, 0.09, 4.2, 5), new THREE.MeshLambertMaterial({ color: '#2b2d33' }), usable.length);
-  const bulbMat = new THREE.MeshBasicMaterial({ color: '#fff1cf' });
-  const bulbs = new THREE.InstancedMesh(new THREE.BoxGeometry(0.42, 0.3, 0.42), bulbMat, usable.length);
-  const glowTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d'), r = g.createRadialGradient(64, 64, 0, 64, 64, 64); r.addColorStop(0, 'rgba(255,214,150,1)'); r.addColorStop(.35, 'rgba(255,190,110,.42)'); r.addColorStop(1, 'rgba(255,170,90,0)'); g.fillStyle = r; g.fillRect(0, 0, 128, 128); return new THREE.CanvasTexture(c); })();
-  const poolMat = new THREE.MeshBasicMaterial({ map: glowTex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0, fog: false });
-  const pg = new THREE.PlaneGeometry(1, 1); pg.rotateX(-Math.PI / 2);
-  const pools = new THREE.InstancedMesh(pg, poolMat, usable.length);
-  const haloPos = [];
-  usable.forEach(([x, z], k) => {
-    M.compose(V.set(x, 2.1, z), Q.identity(), S.set(1, 1, 1)); posts.setMatrixAt(k, M);
-    M.compose(V.set(x, 4.3, z), Q, S); bulbs.setMatrixAt(k, M);
-    M.compose(V.set(x, 0.2, z), Q, S.set(17, 1, 17)); pools.setMatrixAt(k, M);
-    haloPos.push(x, 4.3, z); world.lampPos.push([x, z]);
-  });
-  const hg = new THREE.BufferGeometry(); hg.setAttribute('position', new THREE.Float32BufferAttribute(haloPos, 3));
-  const haloMat = new THREE.PointsMaterial({ map: glowTex, size: 5, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0, sizeAttenuation: true, fog: false });
-  const halos = new THREE.Points(hg, haloMat);
-  pools.renderOrder = 2; halos.renderOrder = 3; halos.frustumCulled = false;
-  scene.add(posts, bulbs, pools, halos);
-
   // ---- building code labels ----
   const labelGroup = new THREE.Group(); scene.add(labelGroup); world.labelGroup = labelGroup;
   for (const l of world.labels) {
     const c = document.createElement('canvas'); c.width = 256; c.height = 64; const g = c.getContext('2d');
-    g.font = '300 34px Inter, system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = 'rgba(255,255,255,.92)'; g.shadowColor = 'rgba(0,0,0,.6)'; g.shadowBlur = 8;
-    g.fillText(l.code.split('').join(' '), 128, 34);
-    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false, fog: true }));
-    s.scale.set(28, 7, 1); s.position.set(l.x, l.h + 8, l.z); labelGroup.add(s);
+    g.font = '300 34px Inter, system-ui, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = 'rgba(255,255,255,.92)'; g.shadowColor = 'rgba(0,0,0,.6)'; g.shadowBlur = 8; g.fillText(l.code, 128, 34);
+    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false })); s.scale.set(24, 6, 1); s.position.set(l.x, l.h + 7, l.z); labelGroup.add(s);
   }
 
   world.update = (time, night, sky) => {
-    waterMat.uniforms.t.value = time; waterMat.uniforms.sky.value.copy(sky).multiplyScalar(.9 + night * .1);
-    waterMat.uniforms.deep.value.set(night > .5 ? '#0c1c33' : '#1d4a5c');
+    waterMat.uniforms.t.value = time; waterMat.uniforms.sky.value.copy(sky); waterMat.uniforms.deep.value.set(night > .5 ? '#0c1c33' : '#1d4a5c');
     for (const m of world.nightMats) m.emissiveIntensity = night * 1.25;
-    poolMat.opacity = night * .5; haloMat.opacity = night * .95; bulbMat.color.setScalar(.35 + night * .65).multiply(new THREE.Color('#fff1cf'));
+    poolMat.opacity = night * .5; haloMat.opacity = night * .95; bulbMat.color.set('#fff1cf').multiplyScalar(.35 + night * .65);
   };
 
   // ---- named place lookup ----
+  const roadNames = D.roads.filter(r => r.n).map(r => ({ name: r.n, p: toPts(r.p), w: r.w }));
   world.areaAt = (x, z) => {
-    for (const b of world.labels.named) if (Math.abs(x - b.x) < b.w / 2 + 7 && Math.abs(z - b.z) < b.d / 2 + 7) { for (const a of AREAS.slice(9)) if (Math.abs(x - a[2]) < a[4] / 2 && Math.abs(z - a[3]) < a[5] / 2) return [b.name, a[0]]; return [b.name, 'UT Dallas']; }
-    for (const a of AREAS) if (Math.abs(x - a[2]) < a[4] / 2 && Math.abs(z - a[3]) < a[5] / 2) return [a[0], a[1]];
-    for (const [rx, rz, rw, rd, name] of ROADS) if (Math.abs(x - rx) < rw / 2 + 6 && Math.abs(z - rz) < rd / 2 + 6) return [name, 'Richardson, TX'];
-    return [z > 430 ? 'South Campus' : z < -150 ? 'North Campus' : x < -160 ? 'West Campus' : x > 220 ? 'East Campus' : 'Central Campus', 'UT Dallas'];
+    const district = world.onCampus(x, z) ? 'UT Dallas' : 'Richardson, TX';
+    for (const a of world.named) {
+      if (a.ring) { const pad = a.pad || 0; if (inRing(x, z, a.ring)) return [a.name, district]; if (pad) { let hit = false; for (let i = 0, j = a.ring.length - 1; i < a.ring.length && !hit; j = i++) { const ax = a.ring[j][0], az = a.ring[j][1], dx = a.ring[i][0] - ax, dz = a.ring[i][1] - az, t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1))); hit = (x - ax - dx * t) ** 2 + (z - az - dz * t) ** 2 < pad * pad; } if (hit) return [a.name, district]; } }
+      else if ((a.x - x) ** 2 + (a.z - z) ** 2 < a.pad * a.pad) return [a.name, district];
+    }
+    for (const r of roadNames) for (let k = 0; k + 1 < r.p.length; k++) { const ax = r.p[k][0], az = r.p[k][1], dx = r.p[k + 1][0] - ax, dz = r.p[k + 1][1] - az, t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1))); if ((x - ax - dx * t) ** 2 + (z - az - dz * t) ** 2 < (r.w / 2 + 5) ** 2) return [r.name, district]; }
+    let best = null, bd = 130 * 130; for (const l of world.labels) { const d = (l.x - x) ** 2 + (l.z - z) ** 2; if (d < bd) { bd = d; best = l; } }
+    if (best && district === 'UT Dallas') return [`Near ${best.code}`, best.name || district];
+    return [district === 'UT Dallas' ? 'Campus grounds' : 'Richardson', district === 'UT Dallas' ? 'UT Dallas' : 'Texas'];
   };
+
+  // ---- gameplay anchors, all from mapped features ----
+  const pools = world.named.filter(a => a.name === 'Reflection Pools').map(a => centroid(a.ring)).sort((a, b) => a[1] - b[1]);
+  const plinth = at(find('The Plinth')) || [0, 0], pool = pools[pools.length >> 1] || [plinth[0], plinth[1] + 120];
+  world.checkpoints = [['Reflection Pools', pool], ['The Plinth', plinth], ['Chess Plaza', chess], ['Love Jack', at(find('Love Jack'))], ['Temoc', at(find('Temoc'))]].filter(c => c[1]).map(([name, [x, z]]) => ({ name, x, z }));
+  const sp = chess || plinth, sn = world.nearestNode(sp[0], sp[1] + 14); world.spawn = { x: sn.x, z: sn.z, yaw: Math.PI };
+  let a = Infinity, b = -Infinity, c = Infinity, d = -Infinity; for (const q of campusRing) { a = Math.min(a, q[0]); b = Math.max(b, q[0]); c = Math.min(c, q[1]); d = Math.max(d, q[1]); }
+  world.view = campusRing.length ? { minX: Math.max(minX, a - 50), maxX: Math.min(maxX, b + 50), minZ: Math.max(minZ, c - 50), maxZ: Math.min(maxZ, d + 50) } : world.bounds;
+  const bc = n => at(world.named.find(a => a.ring && a.name === n)) || plinth, ecs = bc('Engineering and Computer Science South'), jsom = bc('Naveen Jindal School of Management');
+  world.tour = [
+    { from: [pool[0] + 2, 30, pool[1] + 170], to: [pool[0] - 2, 24, pool[1] + 60], at: [plinth[0], 6, plinth[1]], cap: 'Campus Mall · Reflection Pools · The Plinth' },
+    { from: [plinth[0] - 150, 78, plinth[1] - 190], to: [plinth[0] + 110, 70, plinth[1] - 210], at: [pool[0], 0, pool[1] - 40], cap: 'Student Union · McDermott Library · Heart of campus' },
+    { from: [ecs[0] - 250, 70, ecs[1] + 190], to: [ecs[0] - 270, 62, ecs[1] - 70], at: [ecs[0], 0, ecs[1]], cap: 'Engineering · ECSS · ECSN · ECSW' },
+    { from: [jsom[0] + 40, 64, jsom[1] + 290], to: [jsom[0] + 230, 70, jsom[1] + 170], at: [jsom[0], 0, jsom[1]], cap: 'Naveen Jindal School of Management' },
+  ];
 
   // ---- 2D map, one pixel per metre ----
   world.drawMap = () => {
-    const c = document.createElement('canvas'), W = WORLD.maxX - WORLD.minX, H = WORLD.maxZ - WORLD.minZ; c.width = W; c.height = H;
-    const g = c.getContext('2d'); g.translate(-WORLD.minX, -WORLD.minZ);
-    const R = (x, z, w, d, col) => { g.fillStyle = col; g.fillRect(x - w / 2, z - d / 2, w, d); };
-    R(0, 100, W, H, '#dcc892');
-    R(0, 170, 1380, 1410, '#d3c688');
-    for (const [x, z, w, d, k] of FIELDS) R(x, z, w, d, k === 'tennis' ? '#7fae8e' : '#8fb866');
-    R(-33, 205, 22, 395, '#9dbf6c'); R(33, 205, 22, 395, '#9dbf6c');
-    for (const [x, z, w, d] of LOTS) R(x, z, w, d, '#c9c3b3');
-    for (const [x, z, w, d] of ROADS) R(x, z, w, d, '#a39f98');
-    g.fillStyle = '#a39f98'; g.beginPath(); g.arc(CIRCLE.x, CIRCLE.z, CIRCLE.r, 0, 7); g.fill(); g.fillStyle = '#9dbf6c'; g.beginPath(); g.arc(CIRCLE.x, CIRCLE.z, CIRCLE.inner, 0, 7); g.fill();
-    for (const [x, z, w, d] of PLAZAS) R(x, z, w, d, '#efe6cf');
-    g.strokeStyle = '#f4ecd8'; g.lineWidth = 4; g.lineCap = 'round'; g.beginPath(); for (const [a, b] of edges) { g.moveTo(a.x, a.z); g.lineTo(b.x, b.z); } g.stroke();
-    g.fillStyle = 'rgba(86,128,70,.5)'; for (let k = 0; k < trees.length; k += 1) { g.beginPath(); g.arc(trees[k][0], trees[k][1], 3, 0, 7); g.fill(); }
-    R(PLINTH.x, PLINTH.z, PLINTH.w, PLINTH.d, '#b9d08a');
-    for (const [x, z, w, d] of POOLS) R(x, z, w, d, '#6fa9c9');
-    for (const [x, z, r] of PONDS) { g.fillStyle = '#6fa9c9'; g.beginPath(); g.arc(x, z, r, 0, 7); g.fill(); }
-    for (const [, , x, z, w, d] of BUILDINGS) { R(x, z, w, d, '#c4925c'); g.strokeStyle = '#8e6235'; g.lineWidth = 1.5; g.strokeRect(x - w / 2, z - d / 2, w, d); }
-    R(CHESS.x, CHESS.z, CHESS.size, CHESS.size, '#555');
-    g.fillStyle = '#5a3d1e'; g.textAlign = 'center'; g.textBaseline = 'middle';
-    for (const l of world.labels) { g.font = `600 ${l.code.length > 4 ? 11 : 14}px Inter, system-ui, sans-serif`; g.fillText(l.code, l.x, l.z); }
+    const c = document.createElement('canvas'), W = Math.ceil(maxX - minX), H = Math.ceil(maxZ - minZ); c.width = W; c.height = H;
+    const g = c.getContext('2d'); g.translate(-minX, -minZ); g.lineCap = g.lineJoin = 'round';
+    const P = r => { g.beginPath(); r.forEach((q, i) => i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1])); }, fill = (f, col) => { P(toPts(f)); g.closePath(); g.fillStyle = col; g.fill(); };
+    g.fillStyle = '#dcc892'; g.fillRect(minX, minZ, W, H);
+    if (campusRing.length) { P(campusRing); g.closePath(); g.fillStyle = '#d3c688'; g.fill(); }
+    for (const a of D.grass) fill(a.r, '#a9c478'); for (const r of D.parking) fill(r, '#c9c3b3');
+    for (const p of D.pitches) fill(p.r, /tennis|pickle|basket/.test(p.s) ? '#7fae8e' : '#8fb866');
+    g.strokeStyle = '#a39f98'; for (const r of D.roads) { P(toPts(r.p)); g.lineWidth = r.w; g.stroke(); }
+    for (const p of D.plazas) fill(p.r, '#efe6cf');
+    g.strokeStyle = '#f4ecd8'; for (const w of D.walks) { P(toPts(w.p)); g.lineWidth = Math.max(2, w.w * .8); g.stroke(); }
+    g.fillStyle = 'rgba(86,128,70,.5)'; for (const t of trees) { g.beginPath(); g.arc(t[0], t[1], 2.6, 0, 7); g.fill(); }
+    for (const w of D.water) fill(w.r, '#6fa9c9');
+    for (const r of D.roofs) fill(r.r[0], '#e3d3ae');
+    g.strokeStyle = '#8e6235'; g.lineWidth = 1.2;
+    for (const b of D.buildings) { g.beginPath(); for (const f of b.r) { const r = toPts(f); r.forEach((q, i) => i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1])); g.closePath(); } g.fillStyle = /house|detached|garage|shed/.test(b.k) ? '#cdb089' : '#c4925c'; g.fill('evenodd'); g.stroke(); }
+    g.fillStyle = '#4a3016'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    for (const l of world.labels) { g.font = `600 ${l.code.length > 4 ? 9 : 11}px Inter, system-ui, sans-serif`; g.fillText(l.code, l.x, l.z); }
     return c;
   };
   return world;

@@ -59,7 +59,7 @@ kbd { font: inherit; font-size: 11px; letter-spacing: .04em; padding: 2px 6px; b
 .look { position: fixed; z-index: 12; left: calc(28px + var(--sl)); top: 50%; transform: translateY(-50%); width: min(340px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow: auto; }
 .modal { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; padding: 10px; background: rgb(4 5 14 / .25); }
 .map { width: min(660px, 100%); padding: 10px; }
-.map canvas { display: block; width: 100%; height: auto; max-height: calc(100vh - 150px); object-fit: contain; border-radius: 10px; cursor: crosshair; background: #dcc892; }
+.map canvas { display: block; width: auto; height: auto; max-width: 100%; max-height: calc(100vh - 150px); margin: 0 auto; border-radius: 10px; cursor: crosshair; background: #dcc892; }
 .map p { margin: 12px 0 0; text-align: center; color: var(--dim); }
 .map .row { margin-top: 10px; }
 .set { width: min(400px, 100%); max-height: calc(100vh - 20px); overflow: auto; }
@@ -114,3 +114,6 @@ kbd { font: inherit; font-size: 11px; letter-spacing: .04em; padding: 2px 6px; b
 .is-touch .touch { display: block; } .is-touch .toast { top: 34%; font-size: 11px; } .is-touch .ride, .is-touch kbd { display: none; } .is-touch .chat { bottom: calc(200px + var(--sb)); }
 @media (max-width: 640px) { .dash { width: 180px; } .look { left: 16px; } .clock { font-size: 14px; } }
 @media (prefers-reduced-motion: reduce) { * { transition-duration: .01s !important; } }
+
+.credit { right: calc(10px + var(--sr)); bottom: calc(8px + var(--sb)); font-size: 10px; color: var(--dim); text-shadow: 0 1px 4px rgb(0 0 0 / .8); }
+.is-touch .credit { bottom: auto; top: calc(62px + var(--st)); }
