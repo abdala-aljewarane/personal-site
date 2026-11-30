@@ -4,101 +4,149 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>UT Dallas Simulator</title>
-<meta name="description" content="A walkable, stylised UT Dallas campus in your browser. Stroll the Mall, hop the Reflection Pools, find Love Jack and Temoc.">
-<meta name="theme-color" content="#0b0d1c">
-<meta name="color-scheme" content="dark">
+<meta name="description" content="Explore a 3D model of UT Dallas in your browser: stroll the Mall, find Love Jack and Temoc, ride the Silver Line, fly over campus.">
+<meta name="theme-color" content="#0f1512">
+<meta name="color-scheme" content="dark light">
 <meta property="og:title" content="UT Dallas Simulator">
-<meta property="og:description" content="A walkable, stylised UT Dallas campus in your browser.">
+<meta property="og:description" content="A 3D model of UT Dallas you can walk, bike, skate and fly around.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23e87500'/%3E%3Cpath d='M6 22c7-1 13-6 16-14 1 8-3 15-11 17 3-2 5-4 6-7-3 3-7 4-11 4z' fill='%23fff'/%3E%3Ccircle cx='23' cy='8' r='2.4' fill='%23154734'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
 <link rel="stylesheet" href="style.css">
 <link rel="modulepreload" href="vendor/three.module.min.js">
 </head>
 <body>
-<canvas id="view"></canvas>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 21s7-6.2 7-12a7 7 0 10-14 0c0 5.8 7 12 7 12z" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="9" r="2.6" fill="currentColor"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 019.5 4 8 8 0 1020 14.5z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></symbol>
+    <symbol id="i-map" viewBox="0 0 24 24"><path d="M9 4L3 6.5v13.5L9 17.5l6 2.5 6-2.5V4l-6 2.5L9 4zM9 4v13.5M15 6.5V20" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M5.5 18.5l1.7-1.7M16.8 7.2l1.7-1.7" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="12" cy="12" r="6.6" fill="none" stroke="currentColor" stroke-width="2"/></symbol>
+    <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M4 21c1.2-4 4.3-6 8-6s6.8 2 8 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+    <symbol id="i-walk" viewBox="0 0 24 24"><circle cx="13" cy="4" r="2" fill="currentColor"/><path d="M10 21l2.5-6.5L15 17v4M12.5 14.5L13.5 9l-4 2v3.5M13.5 9l2.5 3h3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-bike" viewBox="0 0 24 24"><circle cx="5.5" cy="16.5" r="3.5" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="18.5" cy="16.5" r="3.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M5.5 16.5L9 9h6l3.5 7.5M9 9l3 7.5L15 9M8 6h3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-scooter" viewBox="0 0 24 24"><circle cx="5" cy="18" r="2.4" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="19" cy="18" r="2.4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M7.4 18h9.2M19 18L16 4h-3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-board" viewBox="0 0 24 24"><path d="M3 12.5c0-1.2 1-2 2.2-2h13.6c1.2 0 2.2.8 2.2 2s-1 2-2.2 2H5.2c-1.2 0-2.2-.8-2.2-2z" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="7" cy="17.5" r="1.6" fill="currentColor"/><circle cx="17" cy="17.5" r="1.6" fill="currentColor"/></symbol>
+    <symbol id="i-fly" viewBox="0 0 24 24"><rect x="9" y="10" width="6" height="4" rx="1" fill="none" stroke="currentColor" stroke-width="2"/><path d="M9 11L5.5 7.5M15 11l3.5-3.5M9 13l-3.5 3.5M15 13l3.5 3.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M2.5 7h6M15.5 7h6M2.5 17h6M15.5 17h6" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M15.5 15.5L21 21" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></symbol>
+    <symbol id="i-locate" viewBox="0 0 24 24"><circle cx="12" cy="12" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="2.4" fill="currentColor"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+    <symbol id="i-building" viewBox="0 0 24 24"><path d="M4 20h16M6 20V9l6-4 6 4v11M9.5 20v-5h5v5M8 11h2M14 11h2" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/></symbol>
+    <symbol id="i-star" viewBox="0 0 24 24"><path d="M12 3l2.6 5.6 6.1.7-4.5 4.2 1.2 6L12 16.6 6.6 19.5l1.2-6L3.3 9.3l6.1-.7z" fill="currentColor"/></symbol>
+    <symbol id="i-cup" viewBox="0 0 24 24"><path d="M5 9h11v5a5 5 0 01-5 5h-1a5 5 0 01-5-5V9zM16 10h1.5a2.5 2.5 0 010 5H16M8 3.5c0 1 1 1.5 1 2.5M12 3.5c0 1 1 1.5 1 2.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  </defs>
+</svg>
+
+<canvas id="view" tabindex="0"></canvas>
 <div class="boot" id="boot"></div>
 
 <div class="title loading" id="title">
-  <div class="title-shade"></div>
-  <div class="title-mid">
-    <h1><span>UT Dallas</span><span>Simulator</span></h1>
-    <div class="title-slot">
-      <div class="title-bar" role="progressbar" aria-label="Loading"><b id="bar"></b></div>
-      <p class="title-note" id="title-note" role="status"></p>
-      <nav class="title-menu" id="title-menu">
-        <button class="btn solid" data-act="play">Play</button>
-        <button class="btn" data-act="look">Customize character</button>
-      </nav>
-    </div>
+  <div class="title-card">
+    <div class="app-icon"><svg viewBox="0 0 32 32"><path d="M6 22c7-1 13-6 16-14 1 8-3 15-11 17 3-2 5-4 6-7-3 3-7 4-11 4z" fill="#fff"/><circle cx="23" cy="8" r="2.6" fill="#154734"/></svg></div>
+    <h1>UT Dallas Simulator</h1>
+    <p class="lede">Explore a 3D model of UT Dallas and the city around it, built from OpenStreetMap. Walk, bike, skate or fly.</p>
+    <div class="title-load"><div class="title-bar" role="progressbar" aria-label="Loading"><b id="bar"></b></div><p class="title-note" id="title-note" role="status">Building the campus…</p></div>
+    <nav class="title-actions" id="title-menu">
+      <button class="btn primary" data-act="play">Explore campus <svg><use href="#i-arrow"/></svg></button>
+      <button class="btn" data-act="look"><svg><use href="#i-user"/></svg> Avatar</button>
+      <button class="btn" data-act="settings"><svg><use href="#i-gear"/></svg> Settings</button>
+    </nav>
+    <p class="title-time"><svg><use href="#i-sun"/></svg><span id="title-time"></span> <button class="link" data-act="settings">Change time</button></p>
   </div>
-  <div class="title-foot"><span id="title-place"></span><span id="title-count"></span></div>
+  <div class="title-foot"><span><svg><use href="#i-pin"/></svg><span id="title-place"></span></span><span id="title-count"></span></div>
 </div>
 
 <aside class="panel look" id="look" hidden>
-  <h2>Character</h2>
+  <h2>Avatar</h2>
   <label>Name</label><input id="look-name" maxlength="18" placeholder="Your name" autocomplete="off" spellcheck="false">
   <label>Body</label><div class="seg" data-key="body"><button>Male</button><button>Female</button></div>
   <label>Top</label><div class="seg" data-key="top"><button>Hoodie</button><button>T-shirt</button></div>
+  <label>Bag</label><div class="seg" data-key="pack"><button>Backpack</button><button>None</button></div>
   <label>Skin</label><div class="swatches" data-key="skin"></div>
   <label>Hair</label><div class="swatches" data-key="hair"></div>
   <label>Clothing</label><div class="swatches" data-key="cloth"></div>
-  <div class="row"><button class="btn" id="look-reset">Reset</button><button class="btn solid" id="look-done">Done</button></div>
+  <label>Backpack colour</label><div class="swatches" data-key="packColor"></div>
+  <div class="row"><button class="btn" id="look-reset">Reset</button><button class="btn primary" id="look-done">Done</button></div>
 </aside>
 
 <div class="hud" id="hud" hidden>
-  <div class="mini" id="mini-wrap" title="Open map (M)"><canvas id="mini" width="264" height="264"></canvas><div class="mini-n" id="mini-n">N</div></div>
-  <div class="place"><b id="place"></b><i id="district"></i></div>
-  <div class="clock" id="clock"></div>
-  <button class="gear" id="gear" aria-label="Settings"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="7.2"/><path d="M12 2.5v2.3M12 19.2v2.3M2.5 12h2.3M19.2 12h2.3M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M5.3 18.7l1.6-1.6M17.1 6.9l1.6-1.6"/></svg></button>
+  <div class="place-pill pill"><svg><use href="#i-pin"/></svg><div><b id="place"></b><i id="disc"></i></div></div>
+  <div class="top-right">
+    <button class="pill" id="time-pill" title="Time of day"><svg id="time-icon"><use href="#i-sun"/></svg><span id="clock"></span></button>
+    <button class="round" id="map-btn" title="Map (M)"><svg><use href="#i-map"/></svg></button>
+    <button class="round" id="gear" title="Settings (Esc)"><svg><use href="#i-gear"/></svg></button>
+  </div>
+
+  <div class="modebar" id="modebar">
+    <button data-mode="walk" title="Walk (1)"><svg><use href="#i-walk"/></svg></button>
+    <button data-mode="bike" title="Bike (2)"><svg><use href="#i-bike"/></svg></button>
+    <button data-mode="scooter" title="Scooter (3)"><svg><use href="#i-scooter"/></svg></button>
+    <button data-mode="board" title="Skateboard (4)"><svg><use href="#i-board"/></svg></button>
+    <button data-mode="fly" title="Fly a drone (5) · Space up, Q down"><svg><use href="#i-fly"/></svg></button>
+    <span class="sep"></span>
+    <button class="spd" id="spd-down" title="Slower (−)">−</button><span class="speed" id="speed">4 mph</span><button class="spd" id="spd-up" title="Faster (+)">+</button>
+  </div>
+
+  <div class="mini" id="mini-wrap" title="Open map (M)"><canvas id="mini" width="320" height="320"></canvas><div class="mini-n" id="mini-n">N</div></div>
+
+  <div class="discover" id="discover"><div class="disc-icon"><svg><use href="#i-star"/></svg></div><div><small>Discovered</small><b id="disc-name"></b><i id="disc-sub"></i></div><span id="disc-count"></span></div>
 
   <div class="dash" id="dash" hidden>
     <h3>Comet Dash</h3><div class="dash-time" id="dash-time">0:00.0</div>
     <ul id="dash-list"></ul>
     <p class="dash-best" id="dash-best"></p>
-    <button class="chip" id="dash-quit">× Give up <kbd>H</kbd></button>
+    <button class="chip" id="dash-quit">Give up <kbd>H</kbd></button>
   </div>
   <div class="tagbar" id="tagbar" hidden><span id="tag-state"></span><span id="tag-time"></span><span id="tag-score"></span><button class="chip" id="tag-leave">Leave game</button></div>
 
   <div class="prompts" id="prompts"></div>
-  <div class="ride" id="ride"><kbd>E</kbd><span id="ride-text">Ride</span></div>
   <div class="toast" id="toast"></div>
 
   <div class="chat" id="chat">
     <div class="chat-log" id="chat-log"></div>
     <form id="chat-form" hidden><input id="chat-input" maxlength="160" placeholder="Say something to campus…" autocomplete="off"></form>
-    <button class="chip" id="chat-open">Campus chat <kbd>Enter</kbd></button>
+    <button class="chip" id="chat-open">Chat <kbd>Enter</kbd></button>
   </div>
 
-  <div class="touch" id="touch"><div class="stick" id="stick"><i></i></div><button id="t-jump">Jump</button><button id="t-ride">Ride</button><button id="t-run">Run</button><button id="t-dash">Dash</button></div>
+  <div class="touch" id="touch"><div class="stick" id="stick"><i></i></div><button id="t-jump">Jump</button><button id="t-run">Run</button><button id="t-dash">Dash</button><button id="t-down">Down</button></div>
   <div class="reticle" id="reticle"></div>
   <div class="credit">© OpenStreetMap contributors</div>
 </div>
 
-<div class="modal" id="map-modal" hidden>
-  <div class="panel map">
-    <canvas id="map" width="900" height="956"></canvas>
-    <p id="map-note">Tap the map to drop a marker</p>
-    <div class="row"><button class="btn" id="map-tp" disabled>Teleport</button><button class="btn solid" id="map-close">Close</button></div>
+<div class="mapview" id="map-modal" hidden>
+  <canvas id="map"></canvas>
+  <div class="map-tools">
+    <button class="round" id="map-close" title="Close (M)"><svg><use href="#i-x"/></svg></button>
+    <button class="round" id="map-zin" title="Zoom in">+</button>
+    <button class="round" id="map-zout" title="Zoom out">−</button>
+    <button class="round" id="map-me" title="Centre on me"><svg><use href="#i-locate"/></svg></button>
   </div>
+  <div class="map-sheet">
+    <label class="search"><svg><use href="#i-search"/></svg><input id="map-search" placeholder="Search places and buildings" autocomplete="off" spellcheck="false"><kbd>/</kbd></label>
+    <div class="tabs" id="map-tabs"><button data-tab="all" class="on">All</button><button data-tab="land">Landmarks</button><button data-tab="new">Not visited</button></div>
+    <ul id="map-list"></ul>
+  </div>
+  <div class="map-pop" id="map-pop" hidden><b id="map-pop-name"></b><i id="map-pop-sub"></i><button class="btn primary" id="map-tp">Go here</button></div>
 </div>
 
 <div class="modal" id="settings" hidden>
   <div class="panel set">
     <h2>Settings</h2>
     <label>Time of day</label>
-    <div class="seg wrap" id="set-time"><button data-v="live">Live</button><button data-v="7">Sunrise</button><button data-v="13">Noon</button><button data-v="18.6">Golden hour</button><button data-v="22">Night</button></div>
+    <div class="seg wrap" id="set-time"><button data-v="live">Live Dallas</button><button data-v="7">Sunrise</button><button data-v="13">Noon</button><button data-v="18.6">Golden hour</button><button data-v="20">Dusk</button><button data-v="22.5">Night</button></div>
     <label>Graphics</label>
-    <div class="seg" id="set-quality"><button data-v="low">Low</button><button data-v="high">High</button></div>
+    <div class="seg" id="set-quality"><button data-v="low">Fast</button><button data-v="high">Beautiful</button></div>
     <label>Name tags &amp; building labels</label>
     <div class="seg" id="set-labels"><button data-v="1">Show</button><button data-v="0">Hide</button></div>
     <label>Controls</label>
     <dl class="keys">
-      <dt>W A S D</dt><dd>Move</dd><dt>Mouse</dt><dd>Look (click to capture)</dd><dt>Shift</dt><dd>Sprint</dd><dt>Space</dt><dd>Jump</dd>
-      <dt>E</dt><dd>Ride / park your bike</dd><dt>V</dt><dd>Camera view</dd><dt>M</dt><dd>Map &amp; teleport</dd><dt>H</dt><dd>Comet Dash speedrun</dd>
-      <dt>T</dt><dd>Challenge a student to tag</dd><dt>G</dt><dd>Whoosh</dd><dt>Enter</dt><dd>Campus chat</dd>
+      <dt>W A S D</dt><dd>Move · hold Shift to sprint</dd><dt>Mouse</dt><dd>Look (click to capture)</dd><dt>Space</dt><dd>Jump · climb when flying</dd><dt>Q</dt><dd>Descend when flying</dd>
+      <dt>1 – 5</dt><dd>Walk, bike, scooter, skateboard, fly</dd><dt>E</dt><dd>Hop on / off your last ride</dd><dt>+ / −</dt><dd>Faster or slower</dd>
+      <dt>V</dt><dd>First / third person</dd><dt>M</dt><dd>Map, search &amp; teleport</dd><dt>H</dt><dd>Comet Dash speedrun</dd><dt>T</dt><dd>Challenge a student to tag</dd><dt>Enter</dt><dd>Chat</dd>
     </dl>
-    <div class="row"><button class="btn" id="set-look">Character</button><button class="btn solid" id="set-close">Resume</button></div>
+    <div class="row"><button class="btn" id="set-look">Avatar</button><button class="btn primary" id="set-close">Done</button></div>
     <p class="fine">A fan project, not affiliated with The University of Texas at Dallas. Map data © OpenStreetMap contributors.</p>
   </div>
 </div>

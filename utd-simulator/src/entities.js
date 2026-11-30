@@ -1,40 +1,54 @@
 import * as THREE from '../vendor/three.module.min.js';
-import { makeAvatar, makeBike, makeTobor, randomLook } from './avatar.js';
+import { makeAvatar, makeBike, makeScooter, makeBoard, makeDrone, makeTobor, randomLook } from './avatar.js';
 import { BOT_NAMES } from './data.js';
 import { rng } from './world.js';
 
-const WALK = 4.2, SPRINT = 7.4, BIKE = 11.5, BIKE_SPRINT = 15, GRAVITY = 24, JUMP = 7.6;
+const GRAVITY = 24, JUMP = 7.6;
+// top speed, sprint speed (m/s), acceleration, turn rate
+export const MODES = { walk: [1.8, 6.5, 14, 12], bike: [7, 11, 5, 6], scooter: [6.5, 9.5, 6, 7], board: [5.5, 8.5, 5, 6], fly: [14, 34, 3, 5] };
+export const MODE_LIST = ['walk', 'bike', 'scooter', 'board', 'fly'];
 const turnTo = (cur, target, k) => { let d = ((target - cur + Math.PI) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2) - Math.PI; return cur + d * Math.min(1, k); };
 
 export function createPlayer(scene, world, look) {
-  const av = makeAvatar(look), bike = makeBike();
-  bike.group.visible = false; av.group.add(bike.group); scene.add(av.group);
-  const SPAWN = world.spawn, p = { av, pos: new THREE.Vector3(SPAWN.x, 0.1, SPAWN.z), vy: 0, facing: SPAWN.yaw, speed: 0, grounded: true, riding: false, vel: new THREE.Vector2(), inWater: false };
-  p.toggleRide = () => { p.riding = !p.riding; bike.group.visible = p.riding; };
-  p.teleport = (x, z) => { p.pos.set(x, world.groundAt(x, z, 2.5), z); world.collide(p.pos, 0.6); p.pos.y = world.groundAt(p.pos.x, p.pos.z, p.pos.y); p.vy = 0; p.vel.set(0, 0); };
-  // mx,mz: desired direction in world space (unit or zero)
-  p.update = (dt, mx, mz, sprint, jump) => {
-    const moving = mx || mz, max = p.riding ? (sprint ? BIKE_SPRINT : BIKE) : (sprint ? SPRINT : WALK);
-    const acc = p.riding ? 5 : 14, k = Math.min(1, acc * dt);
+  const av = makeAvatar(look), rides = { bike: makeBike(), scooter: makeScooter(), board: makeBoard() }, drone = makeDrone();
+  for (const r of Object.values(rides)) { r.group.visible = false; av.group.add(r.group); }
+  drone.group.visible = false; scene.add(av.group, drone.group);
+  const SPAWN = world.spawn, p = { av, pos: new THREE.Vector3(SPAWN.x, 0.1, SPAWN.z), vy: 0, facing: SPAWN.yaw, speed: 0, grounded: true, mode: 'walk', speedMul: 1, vel: new THREE.Vector2(), inWater: false };
+  Object.defineProperty(p, 'riding', { get: () => p.mode !== 'walk' && p.mode !== 'fly' });
+  p.setMode = m => { if (!MODES[m]) return; const wasFly = p.mode === 'fly'; p.mode = m; for (const [k, r] of Object.entries(rides)) r.group.visible = k === m; av.group.visible = m !== 'fly'; drone.group.visible = m === 'fly';
+    if (m === 'fly') { p.pos.y = Math.max(p.pos.y + 15, world.groundAt(p.pos.x, p.pos.z, 400) + 4); p.grounded = false; } else if (wasFly) p.vy = 0; };
+  p.toggleRide = () => p.setMode(p.mode === 'walk' ? (p.lastRide || 'bike') : 'walk');
+  p.teleport = (x, z) => { p.pos.set(x, world.groundAt(x, z, 2.5), z); world.collide(p.pos, 0.6); p.pos.y = world.groundAt(p.pos.x, p.pos.z, p.pos.y) + (p.mode === 'fly' ? 3 : 0); p.vy = 0; p.vel.set(0, 0); };
+  // mx,mz: desired direction in world space (unit or zero); up: -1..1 climb in fly mode
+  p.update = (dt, mx, mz, sprint, jump, up = 0) => {
+    if (p.riding) p.lastRide = p.mode;
+    const [base, fast, acc, turn] = MODES[p.mode], moving = mx || mz, max = (sprint ? fast : base) * p.speedMul, k = Math.min(1, acc * dt), fly = p.mode === 'fly';
     p.vel.x += ((moving ? mx * max : 0) - p.vel.x) * k; p.vel.y += ((moving ? mz * max : 0) - p.vel.y) * k;
-    if (p.inWater) p.vel.multiplyScalar(1 - Math.min(1, 3 * dt));
+    if (p.inWater && !fly) p.vel.multiplyScalar(1 - Math.min(1, 3 * dt));
     p.speed = p.vel.length();
-    if (p.speed > 0.3) p.facing = turnTo(p.facing, Math.atan2(p.vel.x, p.vel.y), (p.riding ? 6 : 12) * dt);
-    // sub-step so a fast bike cannot tunnel through a thin wall
-    const steps = Math.max(1, Math.ceil(p.speed * dt / 0.3));
-    for (let s = 0; s < steps; s++) { const px = p.pos.x, pz = p.pos.z; p.pos.x += p.vel.x * dt / steps; p.pos.z += p.vel.y * dt / steps; world.collide(p.pos, 0.34); world.collide(p.pos, 0.34);
+    if (p.speed > 0.3) p.facing = turnTo(p.facing, Math.atan2(p.vel.x, p.vel.y), turn * dt);
+    // sub-step so a fast ride cannot tunnel through a thin wall
+    const steps = Math.max(1, Math.ceil(p.speed * dt / 0.3)), rad = fly ? .5 : .34;
+    for (let s = 0; s < steps; s++) { const px = p.pos.x, pz = p.pos.z; p.pos.x += p.vel.x * dt / steps; p.pos.z += p.vel.y * dt / steps; world.collide(p.pos, rad); world.collide(p.pos, rad);
       if (world.inside(p.pos.x, p.pos.y + 0.6, p.pos.z)) { p.pos.x = px; p.pos.z = pz; p.vel.set(0, 0); break; } } // squeezed between two walls: stay put
     const g = world.groundAt(p.pos.x, p.pos.z, p.pos.y);
-    if (p.grounded && jump) { p.vy = JUMP; p.grounded = false; }
-    if (!p.grounded || p.pos.y > g + 0.02) {
-      p.vy -= GRAVITY * dt; p.pos.y += p.vy * dt;
-      if (p.pos.y <= g) { p.pos.y = g; p.vy = 0; p.grounded = true; } else p.grounded = p.pos.y - g < 0.25 && p.vy <= 0 && p.vy > -2 ? p.grounded : false;
-    } else { p.pos.y += (g - p.pos.y) * Math.min(1, 18 * dt); p.grounded = true; }
-    p.inWater = p.pos.y < -0.1;
+    if (fly) {
+      p.vy += (up * max * .6 - p.vy) * Math.min(1, 4 * dt); p.pos.y = Math.min(300, Math.max(g + .6, p.pos.y + p.vy * dt)); p.grounded = false;
+      if (world.inside(p.pos.x, p.pos.y, p.pos.z)) p.pos.y = world.groundAt(p.pos.x, p.pos.z, 400) + .6; // never end up inside a roof
+      drone.group.position.set(p.pos.x, p.pos.y + .25 + Math.sin(performance.now() / 400) * .06, p.pos.z); drone.group.rotation.set(p.vel.y / 60, p.facing, -p.vel.x / 60);
+      drone.rotors.forEach((r, i) => { r.rotation.y += dt * (40 + i); });
+    } else {
+      if (p.grounded && jump) { p.vy = JUMP; p.grounded = false; }
+      if (!p.grounded || p.pos.y > g + 0.02) {
+        p.vy -= GRAVITY * dt; p.pos.y += p.vy * dt;
+        if (p.pos.y <= g) { p.pos.y = g; p.vy = 0; p.grounded = true; } else p.grounded = p.pos.y - g < 0.25 && p.vy <= 0 && p.vy > -2 ? p.grounded : false;
+      } else { p.pos.y += (g - p.pos.y) * Math.min(1, 18 * dt); p.grounded = true; }
+    }
+    p.inWater = !fly && p.pos.y < -0.1;
     av.group.position.copy(p.pos); av.group.rotation.y = p.facing;
-    av.animate(dt, p.speed, p.grounded, p.riding);
+    av.animate(dt, p.speed, p.grounded, p.mode === 'walk' || fly ? false : p.mode === 'bike' ? true : p.mode);
   };
-  p.state = () => ({ x: +p.pos.x.toFixed(2), y: +p.pos.y.toFixed(2), z: +p.pos.z.toFixed(2), r: +p.facing.toFixed(2), s: +p.speed.toFixed(1), b: p.riding ? 1 : 0, g: p.grounded ? 1 : 0 });
+  p.state = () => ({ x: +p.pos.x.toFixed(2), y: +p.pos.y.toFixed(2), z: +p.pos.z.toFixed(2), r: +p.facing.toFixed(2), s: +p.speed.toFixed(1), b: MODE_LIST.indexOf(p.mode), g: p.grounded ? 1 : 0 });
   return p;
 }
 
@@ -92,7 +106,7 @@ export function createRemotes(scene) {
   R.state = (id, s) => { const r = map.get(id); if (!r) return; if (!r.target) { r.pos.set(s.x, s.y, s.z); r.av.group.visible = true; } r.target = s; };
   R.update = dt => { for (const r of map.values()) { if (!r.target) continue; const t = r.target, k = Math.min(1, 10 * dt);
     r.pos.x += (t.x - r.pos.x) * k; r.pos.y += (t.y - r.pos.y) * k; r.pos.z += (t.z - r.pos.z) * k; r.r = turnTo(r.r, t.r, k);
-    r.av.group.position.copy(r.pos); r.av.group.rotation.y = r.r; r.bike.group.visible = !!t.b; r.av.animate(dt, t.s, !!t.g, !!t.b); } };
+    r.av.group.position.copy(r.pos); r.av.group.rotation.y = r.r; r.bike.group.visible = t.b === 1 || t.b === true; r.av.group.visible = t.b !== 4; r.av.animate(dt, t.s, !!t.g, t.b === 1 || t.b === true ? true : t.b === 2 ? 'scooter' : t.b === 3 ? 'board' : false); } };
   return R;
 }
 

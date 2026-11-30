@@ -1,4 +1,5 @@
 import * as THREE from '../vendor/three.module.min.js';
+import { facade, groundDetail, leaves, bark, BAYS } from './textures.js';
 
 export function rng(seed) {
   return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
@@ -59,6 +60,10 @@ class Batch {
     g.setAttribute('position', new THREE.Float32BufferAttribute(this.p, 3));
     g.setAttribute('color', new THREE.Float32BufferAttribute(this.c, 3));
     g.setAttribute('normal', new THREE.Float32BufferAttribute(this.n, 3));
+    const uv = new Float32Array(this.p.length / 3 * 2); // planar world-space UVs, 5 m per texture tile
+    for (let k = 0, j = 0; k < this.p.length; k += 3, j += 2) { const nx = Math.abs(this.n[k]), ny = Math.abs(this.n[k + 1]), nz = Math.abs(this.n[k + 2]);
+      if (ny >= nx && ny >= nz) { uv[j] = this.p[k] / 5; uv[j + 1] = this.p[k + 2] / 5; } else if (nx >= nz) { uv[j] = this.p[k + 2] / 5; uv[j + 1] = this.p[k + 1] / 5; } else { uv[j] = this.p[k] / 5; uv[j + 1] = this.p[k + 1] / 5; } }
+    g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
     g.setIndex(this.i);
     return new THREE.Mesh(g, mat);
   }
@@ -66,39 +71,23 @@ class Batch {
 
 // ---------- window textures ----------
 const STYLES = {
-  brick: { wall: '#ad8763', glass: '#33424d', ww: .55, wh: .5, cw: 4, ch: 3.8, lit: .4, roof: '#8f8474' },
-  concrete: { wall: '#c5bdae', glass: '#2e3b45', ww: .8, wh: .42, cw: 4, ch: 3.8, lit: .4, roof: '#9a958a' },
-  glass: { wall: '#6f8c99', glass: '#3f6679', ww: .9, wh: .86, cw: 3, ch: 3.8, lit: .5, roof: '#8a9094' },
-  white: { wall: '#e6e2d8', glass: '#34495a', ww: .6, wh: .62, cw: 4, ch: 4, lit: .55, roof: '#b9b5ab' },
-  green: { wall: '#b5653a', glass: '#2f4a43', ww: .5, wh: .7, cw: 3, ch: 3.8, lit: .45, roof: '#6f8f5a' },
-  steel: { wall: '#8ea2a6', glass: '#31424a', ww: .5, wh: .5, cw: 4, ch: 4, lit: .35, roof: '#7d8a8c', iri: true },
-  parking: { wall: '#b3aea3', glass: '#1c2126', ww: 1, wh: .5, cw: 5, ch: 3, lit: 1, roof: '#77746e', dim: true },
-  dorm: { wall: '#c7a57e', glass: '#31404c', ww: .4, wh: .5, cw: 3, ch: 3.2, lit: .55, roof: '#8d8172' },
-  north: { wall: '#9a5638', glass: '#2e3c47', ww: .45, wh: .55, cw: 3, ch: 3.4, lit: .55, roof: '#6e625a' },
-  house1: { wall: '#b98f6f', glass: '#2f3b45', ww: .34, wh: .42, cw: 3.4, ch: 2.9, lit: .5, roof: '#6b5a4c' },
-  house2: { wall: '#cdbfa4', glass: '#2f3b45', ww: .34, wh: .42, cw: 3.4, ch: 2.9, lit: .5, roof: '#5d5753' },
-  house3: { wall: '#a9796a', glass: '#2f3b45', ww: .34, wh: .42, cw: 3.4, ch: 2.9, lit: .5, roof: '#74604f' },
-  esports: { wall: '#24252d', glass: '#2b2140', ww: .92, wh: .8, cw: 3, ch: 4, lit: .95, roof: '#2a2a30', pal: ['#9b5cff', '#ff7a1a', '#38d6ff', '#ff4fb0'], day: .55 },
-  ssc: { wall: '#ecebe6', glass: '#4d7186', ww: .86, wh: .78, cw: 3.2, ch: 4.4, lit: .6, roof: '#b9b5ab' },
-  apt: { wall: '#d6c6a6', glass: '#33414b', ww: .35, wh: .45, cw: 3.4, ch: 3, lit: .5, roof: '#7a5f4c' },
+  brick: { mat: 'brick', wall: '#a67c5b', glass: '#2b3843', ww: .55, wh: .52, cw: 4, ch: 3.8, lit: .4, roof: '#8f8474' },
+  concrete: { mat: 'concrete', wall: '#c9c1b2', glass: '#2c3a45', ww: .8, wh: .42, cw: 4, ch: 3.8, lit: .4, roof: '#9a958a' },
+  glass: { mat: 'curtain', wall: '#5f7a88', glass: '#3a5d73', glassTop: '#a8c6dc', frame: '#5d6973', ww: 1, wh: 1, cw: 3, ch: 3.8, lit: .5, roof: '#8a9094' },
+  white: { mat: 'panel', wall: '#e8e4da', glass: '#304556', ww: .62, wh: .62, cw: 4, ch: 4, lit: .55, roof: '#b9b5ab', frame: '#8b8f93' },
+  green: { mat: 'metal', wall: '#b5653a', glass: '#2f4a43', ww: .5, wh: .7, cw: 3, ch: 3.8, lit: .45, roof: '#6f8f5a' },
+  steel: { mat: 'metal', wall: '#8ea2a6', glass: '#31424a', ww: .5, wh: .5, cw: 4, ch: 4, lit: .35, roof: '#7d8a8c', iri: true },
+  parking: { mat: 'concrete', wall: '#b3aea3', glass: '#16191d', glassTop: '#16191d', frame: '#9a958c', ww: 1, wh: .5, cw: 5, ch: 3, lit: 1, roof: '#77746e', dim: true },
+  dorm: { mat: 'panel', wall: '#cdb08b', glass: '#2f3e4a', ww: .42, wh: .52, cw: 3, ch: 3.2, lit: .55, roof: '#8d8172', frame: '#e8e2d6' },
+  north: { mat: 'brick', wall: '#93533a', glass: '#2c3a45', ww: .45, wh: .55, cw: 3, ch: 3.4, lit: .55, roof: '#6e625a', frame: '#e8e2d6' },
+  house1: { mat: 'brick', wall: '#a8805f', glass: '#2d3943', ww: .34, wh: .44, cw: 3.4, ch: 2.9, lit: .5, roof: '#6b5a4c', frame: '#efe9dd' },
+  house2: { mat: 'panel', wall: '#d2c5aa', glass: '#2d3943', ww: .34, wh: .44, cw: 3.4, ch: 2.9, lit: .5, roof: '#5d5753', frame: '#efe9dd' },
+  house3: { mat: 'brick', wall: '#9c6c5c', glass: '#2d3943', ww: .34, wh: .44, cw: 3.4, ch: 2.9, lit: .5, roof: '#74604f', frame: '#efe9dd' },
+  esports: { mat: 'panel', wall: '#24252d', glass: '#2b2140', glassTop: '#3a2d58', frame: '#141418', ww: .92, wh: .8, cw: 3, ch: 4, lit: .95, roof: '#2a2a30', pal: ['#9b5cff', '#ff7a1a', '#38d6ff', '#ff4fb0'], day: .55 },
+  ssc: { mat: 'panel', wall: '#eeede8', glass: '#456a80', glassTop: '#a9c7da', frame: '#c9ccd0', ww: .86, wh: .8, cw: 3.2, ch: 4.4, lit: .6, roof: '#b9b5ab' },
+  apt: { mat: 'panel', wall: '#d8c9aa', glass: '#31404b', ww: .36, wh: .46, cw: 3.4, ch: 3, lit: .5, roof: '#7a5f4c', frame: '#efe9dd' },
 };
 
-function windowTextures(s, rand) {
-  const N = 8, P = 32, mk = () => { const c = document.createElement('canvas'); c.width = c.height = N * P; return c; };
-  const a = mk(), e = mk(), ca = a.getContext('2d'), ce = e.getContext('2d');
-  ca.fillStyle = s.wall; ca.fillRect(0, 0, a.width, a.height); ce.fillStyle = '#000'; ce.fillRect(0, 0, e.width, e.height);
-  const iri = ['#7fb0a8', '#9b8fc0', '#c9b27a', '#7fa0c4', '#a9c08f', '#c08fa6'];
-  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
-    if (s.iri) { ca.fillStyle = iri[(x + y * 3 + (rand() * 2 | 0)) % iri.length]; ca.fillRect(x * P, y * P, P, P); ca.fillStyle = 'rgba(255,255,255,.12)'; ca.fillRect(x * P, y * P, P, 2); }
-    else { ca.fillStyle = `rgba(0,0,0,${rand() * .05})`; ca.fillRect(x * P, y * P, P, P); }
-    const w = P * s.ww, h = P * s.wh, ox = x * P + (P - w) / 2, oy = y * P + (P - h) * .45;
-    ca.fillStyle = s.glass; ca.fillRect(ox, oy, w, h);
-    ca.fillStyle = 'rgba(255,255,255,.10)'; ca.fillRect(ox, oy, w, h * .3);
-    if (rand() < s.lit) { ce.fillStyle = s.pal ? s.pal[rand() * s.pal.length | 0] : s.dim ? '#3a3524' : rand() < .2 ? '#bcd3f0' : rand() < .5 ? '#ffd9a0' : '#ffbf73'; ce.fillRect(ox, oy, w, h); }
-  }
-  const tex = c => { const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t; };
-  return [tex(a), tex(e)];
-}
 
 // ---------- the world ----------
 const FLOOR = 0.1; // walking surface: the top of the paving layers
@@ -204,7 +193,7 @@ export function buildWorld(scene, D) {
   const walls = {};
   const wall = (st, a, b, h, uo, vo, y0 = 0) => {
     const dx = b[0] - a[0], dz = b[1] - a[1], len = Math.hypot(dx, dz); if (len < 0.25) return;
-    const w = walls[st] ||= { p: [], n: [], u: [], i: [] }, s = STYLES[st], o = w.p.length / 3, cols = Math.max(len / s.cw, .25) / 8, rows = Math.max(1, Math.round((h - y0) / s.ch)) / 8;
+    const w = walls[st] ||= { p: [], n: [], u: [], i: [] }, s = STYLES[st], o = w.p.length / 3, cols = Math.max(len / s.cw, .25) / BAYS, rows = Math.max(1, Math.round((h - y0) / s.ch)) / BAYS;
     const off = st === 'esports' ? .25 : 0, ox = -dz / len * off, oz = dx / len * off; // sits flush against the old SU: keep the facades from fighting
     w.p.push(a[0] + ox, y0, a[1] + oz, b[0] + ox, y0, b[1] + oz, b[0] + ox, h, b[1] + oz, a[0] + ox, h, a[1] + oz);
     for (let k = 0; k < 4; k++) w.n.push(-dz / len, 0, dx / len);
@@ -214,8 +203,8 @@ export function buildWorld(scene, D) {
   for (const b of D.buildings) {
     const rings = b.r.map(toPts).filter(r => r.length >= 3); if (!rings.length) continue;
     rings.forEach((r, k) => { if ((ringArea(r) > 0) === (k === 0)) r.reverse(); }); // outer walls face out, courtyard walls face in
-    const c = centroid(rings[0]), area = Math.abs(ringArea(rings[0])), st = styleOf(b, c, area), s = STYLES[st], h = b.h, y0 = b.y0 || 0, uo = (rand() * 8 | 0) / 8, vo = (rand() * 8 | 0) / 8;
-    for (const r of rings) for (let i = 0; i < r.length; i++) wall(st, r[i], r[(i + 1) % r.length], h, uo + i * .125, vo, y0);
+    const c = centroid(rings[0]), area = Math.abs(ringArea(rings[0])), st = styleOf(b, c, area), s = STYLES[st], h = b.h, y0 = b.y0 || 0, uo = (rand() * BAYS | 0) / BAYS, vo = (rand() * BAYS | 0) / BAYS;
+    for (const r of rings) for (let i = 0; i < r.length; i++) wall(st, r[i], r[(i + 1) % r.length], h, uo + i / BAYS, vo, y0);
     if (y0) for (const [p, q, t] of triangulate(rings)) deco.tri([p[0], y0, p[1]], [t[0], y0, t[1]], [q[0], y0, q[1]], '#8c877d', [0, -1, 0]); // skybridge underside
     let bx0 = Infinity, bx1 = -Infinity, bz0 = Infinity, bz1 = -Infinity; for (const q of rings[0]) { bx0 = Math.min(bx0, q[0]); bx1 = Math.max(bx1, q[0]); bz0 = Math.min(bz0, q[1]); bz1 = Math.max(bz1, q[1]); }
     // a hip roof only suits compact footprints; L- and U-shaped blocks get a flat one
@@ -227,7 +216,7 @@ export function buildWorld(scene, D) {
     addCollider(rings, h, b.n, y0);
     if (b.sign) signs.push({ text: b.sign, ring: rings[0], h, st, face: b.face });
     if (b.crane) cranes.push({ ring: rings[0], h, c });
-    if (b.n && !/^\d+$/.test(b.n)) world.named.push({ name: b.n, ring: rings[0], pad: 9, status: b.status });
+    if (b.n && !/^\d+$/.test(b.n)) world.named.push({ name: b.n, ring: rings[0], pad: 9, status: b.status, kind: b.k, code: b.c });
     if (code && world.onCampus(c[0], c[1])) world.labels.push({ code, name: b.n, x: c[0], z: c[1], h });
   }
   // canopies and shelters: a slab on posts
@@ -263,7 +252,7 @@ export function buildWorld(scene, D) {
     else if (k === 'sculpture') { const m = new THREE.Mesh(new THREE.TorusKnotGeometry(1.1, 0.22, 48, 6, 2, 3), new THREE.MeshLambertMaterial({ color: ['#b3472c', '#3a4a52', '#c9c4b8'][hash(x, z) * 3 | 0], flatShading: true })); m.position.set(x, 2.3, z); m.rotation.set(hash(x, 1) * 3, hash(z, 2) * 3, 0); m.castShadow = true; scene.add(m); deco.box(x, 0, z, 1.4, 0.7, 1.4, '#a8a092'); addBox(x, z, .7, .7, 3.5); }
     else if (k === 'memorial' || k === 'monument') { if (/Fountain/.test(n)) { flat.disc(x, z, 2.6, 0.16, '#3d7890', 20); deco.box(x, 0, z, 0.7, 1.3, 0.7, '#a8a092'); addBox(x, z, .35, .35, 1.3); } else { deco.box(x, 0, z, 1.1, 1.1, 0.4, '#8f887c'); addBox(x, z, .55, .2, 1.1); } }
     else if (k === 'fountain') { flat.disc(x, z, 3.2, 0.16, '#3d7890', 20); deco.box(x, 0, z, 0.8, 1.5, 0.8, '#a8a092'); addBox(x, z, .4, .4, 1.5); }
-    if (n) world.named.unshift({ name: n, x, z, pad: k === 'food' ? 7 : k === 'station' ? 60 : 11 });
+    if (n) world.named.unshift({ name: n, x, z, pad: k === 'food' ? 7 : k === 'station' ? 60 : 11, kind: k });
   }
   const find = name => world.named.find(a => a.name === name), at = a => a ? (a.ring ? centroid(a.ring) : [a.x, a.z]) : null;
   const chess = at(find('Chess Plaza'));
@@ -300,21 +289,40 @@ export function buildWorld(scene, D) {
   for (let k = 0; k < T.length; k += 2) trees.push([T[k], T[k + 1], hash(T[k], T[k + 1]) < .45 ? 1 : 0]);
   for (const f of D.woods) { const r = toPts(f); let a = Infinity, b = -Infinity, c = Infinity, d = -Infinity; for (const q of r) { a = Math.min(a, q[0]); b = Math.max(b, q[0]); c = Math.min(c, q[1]); d = Math.max(d, q[1]); } const n = Math.min(260, (b - a) * (d - c) / 70); for (let k = 0; k < n; k++) { const x = a + rand() * (b - a), z = c + rand() * (d - c); if (inRing(x, z, r) && !blocked(x, z)) trees.push([x, z, 0]); } }
   for (let k = 0, n = trees.length; k < 9000 && trees.length < n + 2300; k++) { const x = minX + 8 + rand() * (maxX - minX - 16), z = minZ + 8 + rand() * (maxZ - minZ - 16); if (blocked(x, z)) continue; if (!world.onCampus(x, z) && rand() < .45) continue; trees.push([x, z, rand() < .16 ? 1 : rand() < .22 ? 2 : 0]); }
-  const trunks = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.16, 0.3, 1, 6), new THREE.MeshLambertMaterial({ color: '#5b4636' }), trees.length);
-  const canopy = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(1, 1), new THREE.MeshLambertMaterial({ flatShading: true }), trees.length * 2);
-  const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), V = new THREE.Vector3(), S = new THREE.Vector3(), C = new THREE.Color();
-  trees.forEach(([x, z, kind], k) => {
-    const th = kind === 1 ? 3.4 + rand() : kind === 2 ? 2.6 + rand() : 3.6 + rand() * 1.6, r = kind === 1 ? 2.3 + rand() * .6 : kind === 2 ? 2 + rand() : 3.6 + rand() * 2.2;
-    M.compose(V.set(x, th / 2, z), Q.identity(), S.set(1, th, 1)); trunks.setMatrixAt(k, M);
-    Q.setFromEuler(new THREE.Euler(rand() * 6, rand() * 6, rand() * 6));
-    const hy = kind === 1 ? r * 1.5 : r * .78;
-    M.compose(V.set(x, th + hy * .85, z), Q, S.set(r, hy, r)); canopy.setMatrixAt(k * 2, M);
-    M.compose(V.set(x + (rand() - .5) * r, th + hy * (kind === 1 ? 1.5 : 1.25), z + (rand() - .5) * r), Q, S.set(r * .62, hy * .6, r * .62)); canopy.setMatrixAt(k * 2 + 1, M);
-    const base = kind === 1 ? [0.30, 0.55, 0.20] : kind === 2 ? [0.2, 0.5, 0.38] : [0.27, 0.45, 0.27];
-    C.setHSL(base[0] + (rand() - .5) * .05, base[1] + (rand() - .5) * .1, base[2] + (rand() - .5) * .07); canopy.setColorAt(k * 2, C); C.offsetHSL(0, 0, .04); canopy.setColorAt(k * 2 + 1, C);
-    addBox(x, z, .3, .3, 20);
-  });
-  trunks.castShadow = canopy.castShadow = true; canopy.receiveShadow = true; scene.add(trunks, canopy); world.treeCount = trees.length;
+  // Each tree is a trunk with a few limbs and a crown of crossed leaf cards; a handful of templates are instanced.
+  const merge = geoms => { const p = [], n = [], u = []; for (let g of geoms) { g = g.index ? g.toNonIndexed() : g; p.push(...g.attributes.position.array); n.push(...g.attributes.normal.array); u.push(...g.attributes.uv.array); } const out = new THREE.BufferGeometry(); out.setAttribute('position', new THREE.Float32BufferAttribute(p, 3)); out.setAttribute('normal', new THREE.Float32BufferAttribute(n, 3)); out.setAttribute('uv', new THREE.Float32BufferAttribute(u, 2)); return out; };
+  const template = (kind, r0) => {
+    const th = [3.6, 3.2, 2.6][kind], cr = [4.4, 2.6, 2.1][kind], tall = kind === 1, wood = [], leaf = [];
+    const t = new THREE.CylinderGeometry(.09 * cr / 3, .17 * cr / 3, th + cr * .5, 7); t.translate(0, (th + cr * .5) / 2, 0); wood.push(t);
+    for (let b = 0; b < (kind === 2 ? 2 : 4); b++) { const a = b / 4 * Math.PI * 2 + r0() * .8, len = cr * (.55 + r0() * .25), g = new THREE.CylinderGeometry(.025 * cr / 3, .06 * cr / 3, len, 5); g.translate(0, len / 2, 0); g.rotateZ(.7 + r0() * .35); g.rotateY(a); g.translate(0, th * (.8 + r0() * .25), 0); wood.push(g); }
+    const cy = th + cr * (tall ? 1.1 : .55), n = kind === 0 ? 26 : kind === 1 ? 20 : 14, ctr = new THREE.Vector3(0, cy, 0), v = new THREE.Vector3();
+    for (let k = 0; k < n; k++) {
+      const ang = r0() * Math.PI * 2, rr = Math.sqrt(r0()), yy = r0() * 2 - 1, size = cr * (kind === 1 ? .9 : .82) * (.75 + r0() * .4);
+      const sx = Math.cos(ang) * rr * cr * (tall ? .75 * (1 - yy * .35) : .9), sz = Math.sin(ang) * rr * cr * (tall ? .75 * (1 - yy * .35) : .9), sy = Math.max(yy * cr * (tall ? 1.1 : .55), th + .4 + size * .5 - cy); // keep the crown above head height
+      for (let c = 0; c < 2; c++) { const g = new THREE.PlaneGeometry(size, size); g.rotateY(c * Math.PI / 2 + r0() * .6); g.rotateX((r0() - .5) * 1.1); g.translate(cx(sx), cy + sy, sz);
+        const pos = g.attributes.position, nor = g.attributes.normal; for (let q = 0; q < pos.count; q++) { v.fromBufferAttribute(pos, q).sub(ctr); v.y += cr * .6; v.normalize(); nor.setXYZ(q, v.x, v.y, v.z); } leaf.push(g); }
+    }
+    function cx(x) { return x; }
+    return { wood: merge(wood), leaf: merge(leaf) };
+  };
+  const leafTex = [leaves(rand, 0), leaves(rand, 1), leaves(rand, 0)], barkMat = new THREE.MeshStandardMaterial({ map: bark(rand), roughness: 1 });
+  const groups = []; for (let kind = 0; kind < 3; kind++) for (let vrt = 0; vrt < 3; vrt++) { let seed = kind * 31 + vrt * 7 + 1; groups.push({ kind, ...template(kind, () => (seed = (seed * 16807) % 2147483647) / 2147483647), list: [] }); }
+  trees.forEach((t, k) => groups[t[2] * 3 + k % 3].list.push(t));
+  const M = new THREE.Matrix4(), Q = new THREE.Quaternion(), V = new THREE.Vector3(), S = new THREE.Vector3(), C = new THREE.Color(), Y = new THREE.Vector3(0, 1, 0);
+  for (const g of groups) {
+    if (!g.list.length) continue;
+    const map = leafTex[g.kind], leafMat = new THREE.MeshStandardMaterial({ map, alphaTest: .45, side: THREE.DoubleSide, roughness: .85 });
+    const wood = new THREE.InstancedMesh(g.wood, barkMat, g.list.length), leaf = new THREE.InstancedMesh(g.leaf, leafMat, g.list.length);
+    leaf.customDepthMaterial = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map, alphaTest: .45 });
+    g.list.forEach(([x, z, kind], k) => {
+      const sc = .75 + rand() * .55; Q.setFromAxisAngle(Y, rand() * Math.PI * 2); M.compose(V.set(x, 0, z), Q, S.set(sc, sc * (.9 + rand() * .25), sc)); wood.setMatrixAt(k, M); leaf.setMatrixAt(k, M);
+      const base = kind === 1 ? [0.29, 0.5, 0.26] : kind === 2 ? [0.22, 0.45, 0.33] : [0.25, 0.42, 0.32];
+      C.setHSL(base[0] + (rand() - .5) * .06, base[1] + (rand() - .5) * .14, base[2] + (rand() - .5) * .08); leaf.setColorAt(k, C);
+      addBox(x, z, .3, .3, 20);
+    });
+    wood.castShadow = leaf.castShadow = true; leaf.receiveShadow = true; scene.add(wood, leaf);
+  }
+  world.treeCount = trees.length;
 
   // ---- lamps: the mapped ones, plus fill-in along campus paths that have none nearby ----
   const lamps = [], lg = new Map(), lk = (x, z) => Math.floor(x / 30) * 8192 + Math.floor(z / 30);
@@ -386,14 +394,16 @@ export function buildWorld(scene, D) {
   }
 
   // ---- meshes ----
+  const detail = groundDetail(rand);
   const groundG = new THREE.PlaneGeometry(6400, 6400, 64, 64); groundG.rotateX(-Math.PI / 2);
-  const ground = new THREE.Mesh(groundG, new THREE.MeshLambertMaterial({ color: GRASS, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 8 })); ground.position.set((minX + maxX) / 2, 0, (minZ + maxZ) / 2); ground.receiveShadow = true; scene.add(ground);
-  const flatMesh = flat.mesh(new THREE.MeshLambertMaterial({ vertexColors: true })); flatMesh.receiveShadow = true; scene.add(flatMesh);
-  const decoMesh = deco.mesh(new THREE.MeshLambertMaterial({ vertexColors: true })); decoMesh.castShadow = decoMesh.receiveShadow = true; scene.add(decoMesh);
+  { const u = groundG.attributes.uv; for (let k = 0; k < u.count; k++) u.setXY(k, u.getX(k) * 1280, u.getY(k) * 1280); }
+  const ground = new THREE.Mesh(groundG, new THREE.MeshStandardMaterial({ color: GRASS, map: detail.map, normalMap: detail.normalMap, roughness: .95, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 8 })); ground.position.set((minX + maxX) / 2, 0, (minZ + maxZ) / 2); ground.receiveShadow = true; scene.add(ground);
+  const flatMesh = flat.mesh(new THREE.MeshStandardMaterial({ vertexColors: true, map: detail.map, normalMap: detail.normalMap, roughness: .93, metalness: 0 })); flatMesh.receiveShadow = true; scene.add(flatMesh);
+  const decoMesh = deco.mesh(new THREE.MeshStandardMaterial({ vertexColors: true, map: detail.map, normalMap: detail.normalMap, roughness: .82, metalness: .05 })); decoMesh.castShadow = decoMesh.receiveShadow = true; scene.add(decoMesh);
   for (const st in walls) {
-    const w = walls[st], g = new THREE.BufferGeometry(), [map, emissiveMap] = windowTextures(STYLES[st], rand);
+    const w = walls[st], g = new THREE.BufferGeometry(), tx = facade(STYLES[st], rand);
     g.setAttribute('position', new THREE.Float32BufferAttribute(w.p, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(w.n, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(w.u, 2)); g.setIndex(w.i);
-    const mat = new THREE.MeshLambertMaterial({ map, emissiveMap, emissive: 0xffffff, emissiveIntensity: 0 }); mat.userData.day = STYLES[st].day || 0;
+    const mat = new THREE.MeshStandardMaterial({ ...tx, emissive: 0xffffff, emissiveIntensity: 0, roughness: 1, metalness: STYLES[st].mat === 'metal' ? .35 : 0, normalScale: new THREE.Vector2(.9, .9) }); mat.userData.day = STYLES[st].day || 0;
     world.nightMats.push(mat); const m = new THREE.Mesh(g, mat); m.castShadow = m.receiveShadow = true; scene.add(m);
   }
 
