@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>UT Dallas Simulator</title>
+<meta name="description" content="A walkable, stylised UT Dallas campus in your browser. Stroll the Mall, hop the reflecting pools, race to the Spirit Rocks.">
+<meta name="theme-color" content="#0b0d1c">
+<meta name="color-scheme" content="dark">
+<meta property="og:title" content="UT Dallas Simulator">
+<meta property="og:description" content="A walkable, stylised UT Dallas campus in your browser.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23e87500'/%3E%3Cpath d='M6 22c7-1 13-6 16-14 1 8-3 15-11 17 3-2 5-4 6-7-3 3-7 4-11 4z' fill='%23fff'/%3E%3Ccircle cx='23' cy='8' r='2.4' fill='%23154734'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400&display=swap">
+<link rel="stylesheet" href="style.css">
+<link rel="modulepreload" href="vendor/three.module.min.js">
+</head>
+<body>
+<canvas id="view"></canvas>
+<div class="boot" id="boot"></div>
+
+<div class="title loading" id="title">
+  <div class="title-shade"></div>
+  <div class="title-mid">
+    <h1><span>UT Dallas</span><span>Simulator</span></h1>
+    <div class="title-slot">
+      <div class="title-bar" role="progressbar" aria-label="Loading"><b id="bar"></b></div>
+      <p class="title-note" id="title-note" role="status"></p>
+      <nav class="title-menu" id="title-menu">
+        <button class="btn solid" data-act="play">Play</button>
+        <button class="btn" data-act="look">Customize character</button>
+      </nav>
+    </div>
+  </div>
+  <div class="title-foot"><span id="title-place"></span><span id="title-count"></span></div>
+</div>
+
+<aside class="panel look" id="look" hidden>
+  <h2>Character</h2>
+  <label>Name</label><input id="look-name" maxlength="18" placeholder="Your name" autocomplete="off" spellcheck="false">
+  <label>Body</label><div class="seg" data-key="body"><button>Male</button><button>Female</button></div>
+  <label>Top</label><div class="seg" data-key="top"><button>Hoodie</button><button>T-shirt</button></div>
+  <label>Skin</label><div class="swatches" data-key="skin"></div>
+  <label>Hair</label><div class="swatches" data-key="hair"></div>
+  <label>Clothing</label><div class="swatches" data-key="cloth"></div>
+  <div class="row"><button class="btn" id="look-reset">Reset</button><button class="btn solid" id="look-done">Done</button></div>
+</aside>
+
+<div class="hud" id="hud" hidden>
+  <div class="mini" id="mini-wrap" title="Open map (M)"><canvas id="mini" width="264" height="264"></canvas><div class="mini-n" id="mini-n">N</div></div>
+  <div class="place"><b id="place"></b><i id="district"></i></div>
+  <div class="clock" id="clock"></div>
+  <button class="gear" id="gear" aria-label="Settings"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="7.2"/><path d="M12 2.5v2.3M12 19.2v2.3M2.5 12h2.3M19.2 12h2.3M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M5.3 18.7l1.6-1.6M17.1 6.9l1.6-1.6"/></svg></button>
+
+  <div class="dash" id="dash" hidden>
+    <h3>Comet Dash</h3><div class="dash-time" id="dash-time">0:00.0</div>
+    <ul id="dash-list"></ul>
+    <p class="dash-best" id="dash-best"></p>
+    <button class="chip" id="dash-quit">× Give up <kbd>H</kbd></button>
+  </div>
+  <div class="tagbar" id="tagbar" hidden><span id="tag-state"></span><span id="tag-time"></span><span id="tag-score"></span><button class="chip" id="tag-leave">Leave game</button></div>
+
+  <div class="prompts" id="prompts"></div>
+  <div class="ride" id="ride"><kbd>E</kbd><span id="ride-text">Ride</span></div>
+  <div class="toast" id="toast"></div>
+
+  <div class="chat" id="chat">
+    <div class="chat-log" id="chat-log"></div>
+    <form id="chat-form" hidden><input id="chat-input" maxlength="160" placeholder="Say something to campus…" autocomplete="off"></form>
+    <button class="chip" id="chat-open">Campus chat <kbd>Enter</kbd></button>
+  </div>
+
+  <div class="touch" id="touch"><div class="stick" id="stick"><i></i></div><button id="t-jump">Jump</button><button id="t-ride">Ride</button><button id="t-run">Run</button><button id="t-dash">Dash</button></div>
+  <div class="reticle" id="reticle"></div>
+</div>
+
+<div class="modal" id="map-modal" hidden>
+  <div class="panel map">
+    <canvas id="map" width="900" height="956"></canvas>
+    <p id="map-note">Tap the map to drop a marker</p>
+    <div class="row"><button class="btn" id="map-tp" disabled>Teleport</button><button class="btn solid" id="map-close">Close</button></div>
+  </div>
+</div>
+
+<div class="modal" id="settings" hidden>
+  <div class="panel set">
+    <h2>Settings</h2>
+    <label>Time of day</label>
+    <div class="seg wrap" id="set-time"><button data-v="live">Live</button><button data-v="7">Sunrise</button><button data-v="13">Noon</button><button data-v="18.6">Golden hour</button><button data-v="22">Night</button></div>
+    <label>Graphics</label>
+    <div class="seg" id="set-quality"><button data-v="low">Low</button><button data-v="high">High</button></div>
+    <label>Name tags &amp; building labels</label>
+    <div class="seg" id="set-labels"><button data-v="1">Show</button><button data-v="0">Hide</button></div>
+    <label>Controls</label>
+    <dl class="keys">
+      <dt>W A S D</dt><dd>Move</dd><dt>Mouse</dt><dd>Look (click to capture)</dd><dt>Shift</dt><dd>Sprint</dd><dt>Space</dt><dd>Jump</dd>
+      <dt>E</dt><dd>Ride / park your bike</dd><dt>V</dt><dd>Camera view</dd><dt>M</dt><dd>Map &amp; teleport</dd><dt>H</dt><dd>Comet Dash speedrun</dd>
+      <dt>T</dt><dd>Challenge a student to tag</dd><dt>G</dt><dd>Whoosh</dd><dt>Enter</dt><dd>Campus chat</dd>
+    </dl>
+    <div class="row"><button class="btn" id="set-look">Character</button><button class="btn solid" id="set-close">Resume</button></div>
+    <p class="fine">A fan project, not affiliated with The University of Texas at Dallas. Campus layout is stylised and hand-placed.</p>
+  </div>
+</div>
+
+<script type="module" src="src/main.js"></script>
+</body>
+</html>
