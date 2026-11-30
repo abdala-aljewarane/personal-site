@@ -46,8 +46,21 @@ def num(v, d=None):
     try: return float(str(v).split()[0].replace('m', ''))
     except Exception: return d
 
+# Recent projects that OpenStreetMap still tags as under construction or describes thinly. Facts from UT Dallas
+# news (2024-2025 construction updates); heights are estimates from storeys. `status` shows in the HUD.
+OVERRIDES = {
+    'Comets LANding': dict(h=11.5, c='LAN', s='esports', sign='COMETS LANDING', face='n'),
+    'Student Union / Student Success Center': dict(n='Student Success Center / Student Union', h=24, c='SSC', s='ssc', sign='STUDENT UNION', face='s'),
+    'Performance Hall and Music Building': dict(n='Performance Hall & Music Building', h=17, c='PHM', s='white', status='Under construction · opening 2027', crane=True),
+    'Charles and Nancy Davidson Building': dict(n='Charles and Nancy Davidson Building (JSOM 3)', h=15, c='JSOM3', s='glass'),
+    'Naveen Jindal School of Management': dict(c='JSOM'),
+    'Edith and Peter O\u2019Donnell Jr. Athenaeum': dict(n="O'Donnell Athenaeum · Crow Museum of Asian Art", h=12, c='ATH', s='white'),
+    'Sciences Building': dict(h=21, s='glass'),
+    'Parking Structure 3': dict(n='Parking Structure 3 · Visitor Center'),
+}
+
 out = dict(origin=[LAT0, LON0], bounds=[MINX, MAXX, MINZ, MAXZ], buildings=[], roofs=[], roads=[], walks=[], plazas=[], parking=[], grass=[],
-           pitches=[], water=[], trees=[], lamps=[], benches=[], flags=[], pois=[], cars=[], woods=[])
+           pitches=[], water=[], rails=[], platforms=[], trees=[], lamps=[], benches=[], flags=[], pois=[], cars=[], woods=[])
 
 def height(t):
     h = num(t.get('height'))
@@ -60,12 +73,21 @@ def add_building(t, outer, holes=()):
     o = ring(outer)
     if not o or not inbox(centroid(o), 40) or abs(area(o)) < 6: return
     kind = t.get('building')
+    if kind == 'construction': kind = t.get('construction', 'university')
     rings = [flat(o)] + [flat(r) for r in (ring(h) for h in holes) if r]
     if kind == 'roof' or t.get('amenity') == 'shelter':
         out['roofs'].append(dict(n=t.get('name', ''), h=min(height(t), 9), r=rings)); return
-    b = dict(k=kind, h=height(t), r=rings)
+    b = dict(k=kind, h=height(t) if t.get('building') != 'construction' else 7, r=rings)
     if t.get('name'): b['n'] = t['name']
     if t.get('short_name'): b['c'] = t['short_name']
+    # unnamed, raised and slim: a skybridge or covered link between buildings, so leave room to walk underneath
+    xs, zs = [q[0] for q in o], [q[1] for q in o]
+    if not t.get('name') and t.get('layer') in ('1', '2') and min(max(xs) - min(xs), max(zs) - min(zs)) < 12:
+        b['y0'] = 4.5; b['h'] = max(b['h'], 8.5)
+    ov = OVERRIDES.get(t.get('name', ''))
+    if ov:
+        b.update({k: v for k, v in ov.items() if k in ('n', 'h', 'c', 'status', 'crane', 'sign', 'face')})
+        if 's' in ov: b['s'] = ov['s']
     out['buildings'].append(b)
 
 campus = None
@@ -96,6 +118,17 @@ for w in ways.values():
         continue
     if t.get('amenity') == 'shelter' and closed: add_building(dict(t, building='roof'), p); continue
     hw = t.get('highway')
+    if hw == 'construction': hw = t.get('construction')  # the new pedestrian mall etc. are finished by now
+    if t.get('railway') == 'rail' and t.get('service') != 'crossover':
+        out['rails'].append(dict(n=t.get('name', ''), b=1 if t.get('bridge') else 0, p=flat(p))); continue
+    if (t.get('railway') == 'platform' or t.get('public_transport') == 'platform') and closed:
+        r = ring(p)
+        if r and inbox(centroid(r), 50): out['platforms'].append(dict(n=t.get('name', ''), r=flat(r)))
+        continue
+    if t.get('railway') == 'station' and closed:
+        r = ring(p)
+        if r: c = centroid(r); out['pois'].append(dict(n='DART Silver Line · ' + t.get('name', 'UT Dallas') + ' Station', k='station', x=c[0], z=c[1]))
+        continue
     if hw:
         if not any(inbox(q) for q in p): continue
         if hw in WALK_W:
@@ -184,6 +217,31 @@ for p in aisles:
                 if any(seg_dist(c, sa, sb) < 4.6 for sa, sb in seg_grid[g]): continue
                 if any(math.hypot(c[0] - q[0], c[1] - q[1]) < 2.4 for dg in ((0, 0), (1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, -1), (1, -1), (-1, 1)) for q in placed[(g[0] + dg[0], g[1] + dg[1])]): continue
                 placed[g].append(c); out['cars'].append([round(c[0], 1), round(c[1], 1), round(math.atan2(-uz * side, ux * side) + math.pi / 2, 2), rnd.randrange(7)])
+
+# ---- the Silver Line: join the DART track pieces into one line for the train to run along ----
+segs = [[(r['p'][k], r['p'][k + 1]) for k in range(0, len(r['p']), 2)] for r in out['rails'] if 'DART' in r['n']]
+def merge(segs):
+    segs = [list(x) for x in segs]
+    changed = True
+    while changed:
+        changed = False
+        for i in range(len(segs)):
+            for j in range(len(segs)):
+                if i == j or not segs[i] or not segs[j]: continue
+                a, b = segs[i], segs[j]
+                close = lambda p, q: math.hypot(p[0] - q[0], p[1] - q[1]) < 1.5
+                if close(a[-1], b[0]): segs[i] = a + b[1:]
+                elif close(a[-1], b[-1]): segs[i] = a + b[-2::-1]
+                elif close(a[0], b[-1]): segs[i] = b + a[1:]
+                elif close(a[0], b[0]): segs[i] = b[::-1] + a[1:]
+                else: continue
+                segs[j] = []; changed = True
+    return [x for x in segs if x]
+lines = merge(segs)
+if lines:
+    line = max(lines, key=lambda l: sum(math.hypot(l[k + 1][0] - l[k][0], l[k + 1][1] - l[k][1]) for k in range(len(l) - 1)))
+    out['train'] = flat([q for q in line if inbox(q, 400)])
+out['rails'] = [r for r in out['rails'] if any(inbox((r['p'][k], r['p'][k + 1]), 300) for k in range(0, len(r['p']), 2))]
 
 out['campus'] = flat(campus) if campus else []
 out['graph']['nodes'] = flat(out['graph']['nodes']); out['graph']['edges'] = flat(out['graph']['edges'])

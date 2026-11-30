@@ -78,6 +78,8 @@ const STYLES = {
   house1: { wall: '#b98f6f', glass: '#2f3b45', ww: .34, wh: .42, cw: 3.4, ch: 2.9, lit: .5, roof: '#6b5a4c' },
   house2: { wall: '#cdbfa4', glass: '#2f3b45', ww: .34, wh: .42, cw: 3.4, ch: 2.9, lit: .5, roof: '#5d5753' },
   house3: { wall: '#a9796a', glass: '#2f3b45', ww: .34, wh: .42, cw: 3.4, ch: 2.9, lit: .5, roof: '#74604f' },
+  esports: { wall: '#24252d', glass: '#2b2140', ww: .92, wh: .8, cw: 3, ch: 4, lit: .95, roof: '#2a2a30', pal: ['#9b5cff', '#ff7a1a', '#38d6ff', '#ff4fb0'], day: .55 },
+  ssc: { wall: '#ecebe6', glass: '#4d7186', ww: .86, wh: .78, cw: 3.2, ch: 4.4, lit: .6, roof: '#b9b5ab' },
   apt: { wall: '#d6c6a6', glass: '#33414b', ww: .35, wh: .45, cw: 3.4, ch: 3, lit: .5, roof: '#7a5f4c' },
 };
 
@@ -92,7 +94,7 @@ function windowTextures(s, rand) {
     const w = P * s.ww, h = P * s.wh, ox = x * P + (P - w) / 2, oy = y * P + (P - h) * .45;
     ca.fillStyle = s.glass; ca.fillRect(ox, oy, w, h);
     ca.fillStyle = 'rgba(255,255,255,.10)'; ca.fillRect(ox, oy, w, h * .3);
-    if (rand() < s.lit) { ce.fillStyle = s.dim ? '#3a3524' : rand() < .2 ? '#bcd3f0' : rand() < .5 ? '#ffd9a0' : '#ffbf73'; ce.fillRect(ox, oy, w, h); }
+    if (rand() < s.lit) { ce.fillStyle = s.pal ? s.pal[rand() * s.pal.length | 0] : s.dim ? '#3a3524' : rand() < .2 ? '#bcd3f0' : rand() < .5 ? '#ffd9a0' : '#ffbf73'; ce.fillRect(ox, oy, w, h); }
   }
   const tex = c => { const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t; };
   return [tex(a), tex(e)];
@@ -104,6 +106,7 @@ const CODES = [[/Arts & Technology/, 'ATC'], [/Jindal/, 'JSOM'], [/Computer Scie
 const hash = (x, z) => { const s = Math.sin(x * 12.9898 + z * 78.233) * 43758.5453; return s - Math.floor(s); };
 
 function styleOf(b, c, area) {
+  if (b.s && STYLES[b.s]) return b.s;
   const n = b.n || '', k = b.k, h = hash(c[0], c[1]);
   if (/Parking Structure/.test(n) || (k === 'garage' && area > 1500)) return 'parking';
   if (/Natural Science and Engineering/.test(n)) return 'steel';
@@ -130,10 +133,10 @@ export function buildWorld(scene, D) {
 
   // ---- collision: polygons in a uniform grid ----
   const CELL = 40, grid = new Map(), key = (ix, iz) => ix * 8192 + iz;
-  function addCollider(rings, y1, name) {
+  function addCollider(rings, y1, name, y0 = 0) {
     let a = Infinity, b = -Infinity, c = Infinity, d = -Infinity;
     for (const q of rings[0]) { a = Math.min(a, q[0]); b = Math.max(b, q[0]); c = Math.min(c, q[1]); d = Math.max(d, q[1]); }
-    const col = { rings, minx: a, maxx: b, minz: c, maxz: d, y1, name }; world.colliders.push(col);
+    const col = { rings, minx: a, maxx: b, minz: c, maxz: d, y1, y0, name }; world.colliders.push(col);
     for (let ix = Math.floor(a / CELL); ix <= Math.floor(b / CELL); ix++) for (let iz = Math.floor(c / CELL); iz <= Math.floor(d / CELL); iz++) { const k = key(ix, iz); if (!grid.has(k)) grid.set(k, []); grid.get(k).push(col); }
     return col;
   }
@@ -147,7 +150,7 @@ export function buildWorld(scene, D) {
   world.groundAt = (x, z, y) => {
     let g = FLOOR;
     for (const p of world.pits) if (x > p.minx && x < p.maxx && z > p.minz && z < p.maxz && inRing(x, z, p.ring)) { g = -0.32; break; }
-    for (const c of near(x, z)) if (c.y1 <= y + 0.4 && c.y1 > g && within(c, x, z)) g = c.y1;
+    for (const c of near(x, z)) if (c.y1 <= y + 0.4 && c.y1 > g && (c.y0 < 0.5 || y > c.y0) && within(c, x, z)) g = c.y1;
     return g;
   };
   world.collide = (pos, r) => {
@@ -156,7 +159,7 @@ export function buildWorld(scene, D) {
       const list = grid.get(key(Math.floor((pos.x + ox * r) / CELL), Math.floor((pos.z + oz * r) / CELL))); if (!list) continue;
       for (const c of list) {
         if (seen.has(c)) continue; seen.add(c);
-        if (pos.y >= c.y1 - 0.4 || pos.x < c.minx - r || pos.x > c.maxx + r || pos.z < c.minz - r || pos.z > c.maxz + r) continue;
+        if (pos.y >= c.y1 - 0.4 || pos.y + 1.8 < c.y0 || pos.x < c.minx - r || pos.x > c.maxx + r || pos.z < c.minz - r || pos.z > c.maxz + r) continue;
         const inside = within(c, pos.x, pos.z), d2 = nearest(c, pos.x, pos.z);
         if (!inside && d2 >= r * r) continue;
         const d = Math.sqrt(d2) || 1e-4, ux = (pos.x - np[0]) / d, uz = (pos.z - np[1]) / d, s = inside ? -1 : 1;
@@ -165,7 +168,7 @@ export function buildWorld(scene, D) {
     }
     pos.x = Math.max(minX + 6, Math.min(maxX - 6, pos.x)); pos.z = Math.max(minZ + 6, Math.min(maxZ - 6, pos.z));
   };
-  world.inside = (x, y, z) => { for (const c of near(x, z)) if (y < c.y1 && within(c, x, z)) return true; return false; };
+  world.inside = (x, y, z) => { for (const c of near(x, z)) if (y < c.y1 && y > c.y0 && within(c, x, z)) return true; return false; };
 
   // ---- ground layers ----
   const flat = new Batch(), deco = new Batch();
@@ -199,18 +202,21 @@ export function buildWorld(scene, D) {
 
   // ---- buildings ----
   const walls = {};
-  const wall = (st, a, b, h, uo, vo) => {
+  const wall = (st, a, b, h, uo, vo, y0 = 0) => {
     const dx = b[0] - a[0], dz = b[1] - a[1], len = Math.hypot(dx, dz); if (len < 0.25) return;
-    const w = walls[st] ||= { p: [], n: [], u: [], i: [] }, s = STYLES[st], o = w.p.length / 3, cols = Math.max(len / s.cw, .25) / 8, rows = Math.max(1, Math.round(h / s.ch)) / 8;
-    w.p.push(a[0], 0, a[1], b[0], 0, b[1], b[0], h, b[1], a[0], h, a[1]);
+    const w = walls[st] ||= { p: [], n: [], u: [], i: [] }, s = STYLES[st], o = w.p.length / 3, cols = Math.max(len / s.cw, .25) / 8, rows = Math.max(1, Math.round((h - y0) / s.ch)) / 8;
+    const off = st === 'esports' ? .25 : 0, ox = -dz / len * off, oz = dx / len * off; // sits flush against the old SU: keep the facades from fighting
+    w.p.push(a[0] + ox, y0, a[1] + oz, b[0] + ox, y0, b[1] + oz, b[0] + ox, h, b[1] + oz, a[0] + ox, h, a[1] + oz);
     for (let k = 0; k < 4; k++) w.n.push(-dz / len, 0, dx / len);
     w.u.push(uo, vo, uo + cols, vo, uo + cols, vo + rows, uo, vo + rows); w.i.push(o, o + 1, o + 2, o, o + 2, o + 3);
   };
+  const signs = [], cranes = [];
   for (const b of D.buildings) {
     const rings = b.r.map(toPts).filter(r => r.length >= 3); if (!rings.length) continue;
     rings.forEach((r, k) => { if ((ringArea(r) > 0) === (k === 0)) r.reverse(); }); // outer walls face out, courtyard walls face in
-    const c = centroid(rings[0]), area = Math.abs(ringArea(rings[0])), st = styleOf(b, c, area), s = STYLES[st], h = b.h, uo = (rand() * 8 | 0) / 8, vo = (rand() * 8 | 0) / 8;
-    for (const r of rings) for (let i = 0; i < r.length; i++) wall(st, r[i], r[(i + 1) % r.length], h, uo + i * .125, vo);
+    const c = centroid(rings[0]), area = Math.abs(ringArea(rings[0])), st = styleOf(b, c, area), s = STYLES[st], h = b.h, y0 = b.y0 || 0, uo = (rand() * 8 | 0) / 8, vo = (rand() * 8 | 0) / 8;
+    for (const r of rings) for (let i = 0; i < r.length; i++) wall(st, r[i], r[(i + 1) % r.length], h, uo + i * .125, vo, y0);
+    if (y0) for (const [p, q, t] of triangulate(rings)) deco.tri([p[0], y0, p[1]], [t[0], y0, t[1]], [q[0], y0, q[1]], '#8c877d', [0, -1, 0]); // skybridge underside
     let bx0 = Infinity, bx1 = -Infinity, bz0 = Infinity, bz1 = -Infinity; for (const q of rings[0]) { bx0 = Math.min(bx0, q[0]); bx1 = Math.max(bx1, q[0]); bz0 = Math.min(bz0, q[1]); bz1 = Math.max(bz1, q[1]); }
     // a hip roof only suits compact footprints; L- and U-shaped blocks get a flat one
     const pitched = /^house|apt/.test(st) && rings.length === 1 && area < 1400 && rings[0].length <= 12 && area > (bx1 - bx0) * (bz1 - bz0) * 0.72 && inRing(c[0], c[1], rings[0]);
@@ -218,8 +224,10 @@ export function buildWorld(scene, D) {
     else { deco.poly(rings, h, s.roof);
       if (area > 900 && st !== 'parking') for (let k = 0, n = 1 + (rand() * 3 | 0); k < n; k++) { const x = c[0] + (rand() - .5) * Math.sqrt(area) * .5, z = c[1] + (rand() - .5) * Math.sqrt(area) * .5; if (inRing(x, z, rings[0]) && !rings.slice(1).some(r => inRing(x, z, r))) deco.box(x, h, z, 4 + rand() * 5, 1.4 + rand() * 1.4, 4 + rand() * 4, '#9c9a94'); } }
     const code = b.c || (CODES.find(([re]) => re.test(b.n || '')) || [])[1];
-    addCollider(rings, h, b.n);
-    if (b.n && !/^\d+$/.test(b.n)) world.named.push({ name: b.n, ring: rings[0], pad: 9 });
+    addCollider(rings, h, b.n, y0);
+    if (b.sign) signs.push({ text: b.sign, ring: rings[0], h, st, face: b.face });
+    if (b.crane) cranes.push({ ring: rings[0], h, c });
+    if (b.n && !/^\d+$/.test(b.n)) world.named.push({ name: b.n, ring: rings[0], pad: 9, status: b.status });
     if (code && world.onCampus(c[0], c[1])) world.labels.push({ code, name: b.n, x: c[0], z: c[1], h });
   }
   // canopies and shelters: a slab on posts
@@ -255,7 +263,7 @@ export function buildWorld(scene, D) {
     else if (k === 'sculpture') { const m = new THREE.Mesh(new THREE.TorusKnotGeometry(1.1, 0.22, 48, 6, 2, 3), new THREE.MeshLambertMaterial({ color: ['#b3472c', '#3a4a52', '#c9c4b8'][hash(x, z) * 3 | 0], flatShading: true })); m.position.set(x, 2.3, z); m.rotation.set(hash(x, 1) * 3, hash(z, 2) * 3, 0); m.castShadow = true; scene.add(m); deco.box(x, 0, z, 1.4, 0.7, 1.4, '#a8a092'); addBox(x, z, .7, .7, 3.5); }
     else if (k === 'memorial' || k === 'monument') { if (/Fountain/.test(n)) { flat.disc(x, z, 2.6, 0.16, '#3d7890', 20); deco.box(x, 0, z, 0.7, 1.3, 0.7, '#a8a092'); addBox(x, z, .35, .35, 1.3); } else { deco.box(x, 0, z, 1.1, 1.1, 0.4, '#8f887c'); addBox(x, z, .55, .2, 1.1); } }
     else if (k === 'fountain') { flat.disc(x, z, 3.2, 0.16, '#3d7890', 20); deco.box(x, 0, z, 0.8, 1.5, 0.8, '#a8a092'); addBox(x, z, .4, .4, 1.5); }
-    if (n) world.named.unshift({ name: n, x, z, pad: k === 'food' ? 7 : 11 });
+    if (n) world.named.unshift({ name: n, x, z, pad: k === 'food' ? 7 : k === 'station' ? 60 : 11 });
   }
   const find = name => world.named.find(a => a.name === name), at = a => a ? (a.ring ? centroid(a.ring) : [a.x, a.z]) : null;
   const chess = at(find('Chess Plaza'));
@@ -325,6 +333,58 @@ export function buildWorld(scene, D) {
   const haloMat = new THREE.PointsMaterial({ map: glowTex, size: 5, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0, sizeAttenuation: true, fog: false });
   const halos = new THREE.Points(hg, haloMat); glow.renderOrder = 2; halos.renderOrder = 3; halos.frustumCulled = glow.frustumCulled = false; scene.add(posts, bulbs, glow, halos);
 
+  // ---- rooftop signs on the new buildings ----
+  for (const sg of signs) {
+    let best = null, bl = 0; const r = sg.ring;
+    const want = { n: [0, -1], s: [0, 1], e: [1, 0], w: [-1, 0] }[sg.face || 's'];
+    for (let i = 0; i < r.length; i++) { const a = r[i], b = r[(i + 1) % r.length], l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, nx = -(b[1] - a[1]) / l, nz = (b[0] - a[0]) / l, sc = l * Math.max(0, nx * want[0] + nz * want[1]) ** 2; if (sc > bl) { bl = sc; best = [a, b, l]; } }
+    if (!best) continue;
+    const [a, b, l] = best, nx = -(b[1] - a[1]) / l, nz = (b[0] - a[0]) / l, w = Math.min(l * .85, sg.text.length * 2.1), hgt = w / sg.text.length * 1.5;
+    const cv = document.createElement('canvas'); cv.width = 1024; cv.height = Math.round(1024 * hgt / w); const g = cv.getContext('2d');
+    g.font = `600 ${cv.height * .72}px Inter, system-ui, sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
+    const neon = sg.st === 'esports'; g.shadowColor = neon ? '#b47bff' : 'rgba(0,0,0,.35)'; g.shadowBlur = neon ? 28 : 6; g.fillStyle = neon ? '#f3e9ff' : '#e87500'; g.fillText(sg.text, cv.width / 2, cv.height * .55);
+    const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace;
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, hgt), new THREE.MeshBasicMaterial({ map: t, transparent: true, depthWrite: false }));
+    m.position.set((a[0] + b[0]) / 2 + nx * .35, sg.h + hgt / 2 + .3, (a[1] + b[1]) / 2 + nz * .35); m.rotation.y = Math.atan2(nx, nz); scene.add(m);
+  }
+  // ---- tower cranes over sites still being built ----
+  world.cranes = [];
+  for (const k of cranes) {
+    let far = k.ring[0], fd = 0; for (const q of k.ring) { const d = (q[0] - k.c[0]) ** 2 + (q[1] - k.c[1]) ** 2; if (d > fd) { fd = d; far = q; } }
+    const x = far[0] + (far[0] - k.c[0]) * .12, z = far[1] + (far[1] - k.c[1]) * .12, H = k.h + 24, Y = '#e8b31a', crane = new THREE.Group();
+    const bx = (w, h, d, px, py, pz, col) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshLambertMaterial({ color: col })); m.position.set(px, py, pz); m.castShadow = true; crane.add(m); };
+    bx(2.4, 1, 2.4, 0, H, 0, Y); bx(2.6, 2.4, 2.6, 0, H + 1.6, 1.4, '#d9d6cf'); bx(1.2, .9, 44, 0, H + 1.2, 16, Y); bx(1.3, 1, 14, 0, H + 1.2, -9, Y); bx(3, 2.6, 3.6, 0, H + .4, -14, '#7c7a75'); bx(.1, 18, .1, 0, H - 8, 30, '#333');
+    crane.position.set(x, 0, z); crane.userData.phase = hash(x, z) * 6; scene.add(crane); world.cranes.push(crane);
+    deco.box(x, 0, z, 1.8, H, 1.8, Y); addBox(x, z, 1, 1, H);
+    const fence = [...k.ring, k.ring[0]]; for (let i = 0; i + 1 < fence.length; i++) { const p = fence[i], q = fence[i + 1], dx = q[0] - p[0], dz = q[1] - p[1], l = Math.hypot(dx, dz), ox = -dz / l * 6, oz = dx / l * 6; for (let s0 = 0; s0 < l; s0 += 2.4) deco.box(p[0] + dx * s0 / l + ox, 0, p[1] + dz * s0 / l + oz, .08, 1.9, .08, '#8a8f94'); flat.strip(p[0] + ox, p[1] + oz, q[0] + ox, q[1] + oz, .9, .11, '#e87500'); }
+  }
+  // ---- the DART Silver Line: track, platforms and a train ----
+  const offsetLine = (p, d) => p.map((q, i) => { const a = p[Math.max(0, i - 1)], b = p[Math.min(p.length - 1, i + 1)], dx = b[0] - a[0], dz = b[1] - a[1], l = Math.hypot(dx, dz) || 1; return [q[0] - dz / l * d, q[1] + dx / l * d]; });
+  for (const r of D.rails || []) { const p = toPts(r.p); flat.line(p, 3.6, 0.07, '#7b736a'); for (let k = 0; k + 1 < p.length; k++) { const dx = p[k + 1][0] - p[k][0], dz = p[k + 1][1] - p[k][1], l = Math.hypot(dx, dz); for (let s0 = 0; s0 < l; s0 += 0.9) flat.strip(p[k][0] + dx * s0 / l - dz / l * 1.3, p[k][1] + dz * s0 / l + dx / l * 1.3, p[k][0] + dx * s0 / l + dz / l * 1.3, p[k][1] + dz * s0 / l - dx / l * 1.3, .22, .085, '#5e5249'); } for (const d of [-.72, .72]) flat.line(offsetLine(p, d), .12, .12, '#a9adb3'); }
+  for (const pf of D.platforms || []) { const r = toPts(pf.r); if ((ringArea(r) > 0)) r.reverse(); deco.poly([r], 1, '#d3cdc1'); for (let i = 0; i < r.length; i++) { const a = r[i], b = r[(i + 1) % r.length]; deco.quad([a[0], 0, a[1]], [b[0], 0, b[1]], [b[0], 1, b[1]], [a[0], 1, a[1]], '#a8a296'); }
+    flat.line([...offsetLine(r, -.4), offsetLine(r, -.4)[0]], .5, 1.02, '#e2c23a'); addCollider([r], 1);
+    const c = centroid(r); let ax = 1, az = 0, ll = 0; for (let i = 0; i < r.length; i++) { const a = r[i], b = r[(i + 1) % r.length], l = Math.hypot(b[0] - a[0], b[1] - a[1]); if (l > ll) { ll = l; ax = (b[0] - a[0]) / l; az = (b[1] - a[1]) / l; } }
+    let lo = Infinity, hi = -Infinity, wl = Infinity, wh = -Infinity; for (const q of r) { const t = (q[0] - c[0]) * ax + (q[1] - c[1]) * az, u = -(q[0] - c[0]) * az + (q[1] - c[1]) * ax; lo = Math.min(lo, t); hi = Math.max(hi, t); wl = Math.min(wl, u); wh = Math.max(wh, u); }
+    const P2 = (t, u, y) => [c[0] + ax * t - az * u, y, c[1] + az * t + ax * u], um = (wl + wh) / 2, uw = Math.min(2.4, (wh - wl) / 2 - .3);
+    for (let t = lo + 4; t < hi - 3; t += 9) { const q = P2(t, um, 1); deco.box(q[0], 1, q[2], .3, 3.6, .3, '#5d6670'); }
+    const A = P2(lo + 2, um - uw - .6, 4.7), B = P2(hi - 2, um - uw - .6, 4.7), C = P2(hi - 2, um + uw + .6, 4.7), D2 = P2(lo + 2, um + uw + .6, 4.7);
+    deco.quad(A, D2, C, B, '#c7ccd2', 0, 1, 0); deco.quad(A, B, C, D2, '#aeb4ba', 0, -1, 0); }
+  if (D.train && D.train.length > 4) {
+    const path = toPts(D.train), cum = [0]; for (let k = 1; k < path.length; k++) cum.push(cum[k - 1] + Math.hypot(path[k][0] - path[k - 1][0], path[k][1] - path[k - 1][1]));
+    const L = cum[cum.length - 1], stn = world.named.find(a => /Silver Line/.test(a.name)); let sStop = L / 2;
+    // stop at the platform nearest the mapped station, not the middle of the station grounds
+    let st = stn ? { x: stn.x, z: stn.z } : null; if (stn) { let bd = Infinity; for (const pf of D.platforms || []) { const c = centroid(toPts(pf.r)), d = (c[0] - stn.x) ** 2 + (c[1] - stn.z) ** 2; if (d < bd) { bd = d; st = { x: c[0], z: c[1] }; } } }
+    if (st) { let bd = Infinity; for (let k = 0; k < path.length; k++) { const d = (path[k][0] - st.x) ** 2 + (path[k][1] - st.z) ** 2; if (d < bd) { bd = d; sStop = cum[k]; } } }
+    const at2 = s0 => { s0 = Math.max(0, Math.min(L, s0)); let k = 1; while (k < cum.length - 1 && cum[k] < s0) k++; const f = (s0 - cum[k - 1]) / (cum[k] - cum[k - 1] || 1); return [path[k - 1][0] + (path[k][0] - path[k - 1][0]) * f, path[k - 1][1] + (path[k][1] - path[k - 1][1]) * f]; };
+    const cars = [], CAR = 21; for (let i = 0; i < 4; i++) { const g = new THREE.Group(), add = (w, h, d, y, col, basic) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), basic ? new THREE.MeshBasicMaterial({ color: col }) : new THREE.MeshLambertMaterial({ color: col })); m.position.y = y; m.castShadow = true; g.add(m); return m; };
+      add(3, 3.3, CAR - 1, 2.3, '#c9ccd1'); const win = add(3.04, 1.1, CAR - 3, 2.9, '#1f2a33'); add(3.06, .3, CAR - 1, 1.6, '#8a8f96'); add(2.6, .5, CAR - 2, .45, '#2b2d31'); g.userData.win = win; scene.add(g); cars.push(g); }
+    // run end to end, stopping at the UT Dallas platform for 25 s each way
+    const SPEED = 22, half = 1.5 * CAR, legs = [[0, sStop + half], [sStop + half, L], [L, sStop - half], [sStop - half, 0]], dur = legs.map(([a, b]) => Math.abs(b - a) / SPEED), cycle = dur.reduce((a, b) => a + b, 0) + 25 * 4;
+    world.moveTrain = time => { let t = time % cycle, s0 = 0, dir = 1; for (let i = 0; i < 4; i++) { if (t < dur[i]) { const [a, b] = legs[i], f = t / dur[i], e = f < .1 ? f * f * 5 : f > .9 ? 1 - (1 - f) * (1 - f) * 5 : f - .05; s0 = a + (b - a) * Math.max(0, Math.min(1, e / .9)); dir = b > a ? 1 : -1; break; } t -= dur[i]; if (t < 25) { s0 = legs[i][1]; dir = legs[i][1] > legs[i][0] ? 1 : -1; break; } t -= 25; }
+      cars.forEach((g, i) => { const c0 = s0 - dir * i * CAR, p = at2(c0 - CAR / 2 + .5), q = at2(c0 + CAR / 2 - .5); g.position.set((p[0] + q[0]) / 2, .1, (p[1] + q[1]) / 2); g.rotation.y = Math.atan2(q[0] - p[0], q[1] - p[1]); }); };
+    world.trainCars = cars;
+  }
+
   // ---- meshes ----
   const groundG = new THREE.PlaneGeometry(6400, 6400, 64, 64); groundG.rotateX(-Math.PI / 2);
   const ground = new THREE.Mesh(groundG, new THREE.MeshLambertMaterial({ color: GRASS, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 8 })); ground.position.set((minX + maxX) / 2, 0, (minZ + maxZ) / 2); ground.receiveShadow = true; scene.add(ground);
@@ -333,7 +393,7 @@ export function buildWorld(scene, D) {
   for (const st in walls) {
     const w = walls[st], g = new THREE.BufferGeometry(), [map, emissiveMap] = windowTextures(STYLES[st], rand);
     g.setAttribute('position', new THREE.Float32BufferAttribute(w.p, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(w.n, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(w.u, 2)); g.setIndex(w.i);
-    const mat = new THREE.MeshLambertMaterial({ map, emissiveMap, emissive: 0xffffff, emissiveIntensity: 0 });
+    const mat = new THREE.MeshLambertMaterial({ map, emissiveMap, emissive: 0xffffff, emissiveIntensity: 0 }); mat.userData.day = STYLES[st].day || 0;
     world.nightMats.push(mat); const m = new THREE.Mesh(g, mat); m.castShadow = m.receiveShadow = true; scene.add(m);
   }
 
@@ -347,7 +407,9 @@ export function buildWorld(scene, D) {
 
   world.update = (time, night, sky) => {
     waterMat.uniforms.t.value = time; waterMat.uniforms.sky.value.copy(sky); waterMat.uniforms.deep.value.set(night > .5 ? '#0c1c33' : '#1d4a5c');
-    for (const m of world.nightMats) m.emissiveIntensity = night * 1.25;
+    for (const m of world.nightMats) m.emissiveIntensity = Math.max(night * 1.25, m.userData.day || 0);
+    for (const k of world.cranes) k.rotation.y = time * 0.05 + k.userData.phase;
+    if (world.moveTrain) { world.moveTrain(time); for (const c of world.trainCars) c.userData.win.material.color.set(night > .5 ? '#f6e3b0' : '#1f2a33'); }
     poolMat.opacity = night * .5; haloMat.opacity = night * .95; bulbMat.color.set('#fff1cf').multiplyScalar(.35 + night * .65);
   };
 
@@ -356,7 +418,7 @@ export function buildWorld(scene, D) {
   world.areaAt = (x, z) => {
     const district = world.onCampus(x, z) ? 'UT Dallas' : 'Richardson, TX';
     for (const a of world.named) {
-      if (a.ring) { const pad = a.pad || 0; if (inRing(x, z, a.ring)) return [a.name, district]; if (pad) { let hit = false; for (let i = 0, j = a.ring.length - 1; i < a.ring.length && !hit; j = i++) { const ax = a.ring[j][0], az = a.ring[j][1], dx = a.ring[i][0] - ax, dz = a.ring[i][1] - az, t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1))); hit = (x - ax - dx * t) ** 2 + (z - az - dz * t) ** 2 < pad * pad; } if (hit) return [a.name, district]; } }
+      if (a.ring) { const pad = a.pad || 0; if (inRing(x, z, a.ring)) return [a.name, a.status || district]; if (pad) { let hit = false; for (let i = 0, j = a.ring.length - 1; i < a.ring.length && !hit; j = i++) { const ax = a.ring[j][0], az = a.ring[j][1], dx = a.ring[i][0] - ax, dz = a.ring[i][1] - az, t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1))); hit = (x - ax - dx * t) ** 2 + (z - az - dz * t) ** 2 < pad * pad; } if (hit) return [a.name, a.status || district]; } }
       else if ((a.x - x) ** 2 + (a.z - z) ** 2 < a.pad * a.pad) return [a.name, district];
     }
     for (const r of roadNames) for (let k = 0; k + 1 < r.p.length; k++) { const ax = r.p[k][0], az = r.p[k][1], dx = r.p[k + 1][0] - ax, dz = r.p[k + 1][1] - az, t = Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1))); if ((x - ax - dx * t) ** 2 + (z - az - dz * t) ** 2 < (r.w / 2 + 5) ** 2) return [r.name, district]; }
@@ -372,10 +434,12 @@ export function buildWorld(scene, D) {
   const sp = chess || plinth, sn = world.nearestNode(sp[0], sp[1] + 14); world.spawn = { x: sn.x, z: sn.z, yaw: Math.PI };
   let a = Infinity, b = -Infinity, c = Infinity, d = -Infinity; for (const q of campusRing) { a = Math.min(a, q[0]); b = Math.max(b, q[0]); c = Math.min(c, q[1]); d = Math.max(d, q[1]); }
   world.view = campusRing.length ? { minX: Math.max(minX, a - 50), maxX: Math.min(maxX, b + 50), minZ: Math.max(minZ, c - 50), maxZ: Math.min(maxZ, d + 50) } : world.bounds;
-  const bc = n => at(world.named.find(a => a.ring && a.name === n)) || plinth, ecs = bc('Engineering and Computer Science South'), jsom = bc('Naveen Jindal School of Management');
+  { const stn = world.named.find(a => /Silver Line/.test(a.name)); if (stn) world.view.minZ = Math.max(minZ, Math.min(world.view.minZ, stn.z - 80)); }
+  const bc = n => at(world.named.find(a => a.ring && a.name === n)) || plinth, ecs = bc('Engineering and Computer Science South'), jsom = bc('Naveen Jindal School of Management'), ssc = bc('Student Success Center / Student Union');
   world.tour = [
     { from: [pool[0] + 2, 30, pool[1] + 170], to: [pool[0] - 2, 24, pool[1] + 60], at: [plinth[0], 6, plinth[1]], cap: 'Campus Mall · Reflection Pools · The Plinth' },
     { from: [plinth[0] - 150, 78, plinth[1] - 190], to: [plinth[0] + 110, 70, plinth[1] - 210], at: [pool[0], 0, pool[1] - 40], cap: 'Student Union · McDermott Library · Heart of campus' },
+    { from: [ssc[0] + 190, 58, ssc[1] + 150], to: [ssc[0] + 200, 50, ssc[1] - 110], at: [ssc[0], 8, ssc[1]], cap: 'New Student Success Center / Student Union · Comets LANding' },
     { from: [ecs[0] - 250, 70, ecs[1] + 190], to: [ecs[0] - 270, 62, ecs[1] - 70], at: [ecs[0], 0, ecs[1]], cap: 'Engineering · ECSS · ECSN · ECSW' },
     { from: [jsom[0] + 40, 64, jsom[1] + 290], to: [jsom[0] + 230, 70, jsom[1] + 170], at: [jsom[0], 0, jsom[1]], cap: 'Naveen Jindal School of Management' },
   ];
@@ -393,6 +457,8 @@ export function buildWorld(scene, D) {
     for (const p of D.plazas) fill(p.r, '#efe6cf');
     g.strokeStyle = '#f4ecd8'; for (const w of D.walks) { P(toPts(w.p)); g.lineWidth = Math.max(2, w.w * .8); g.stroke(); }
     g.fillStyle = 'rgba(86,128,70,.5)'; for (const t of trees) { g.beginPath(); g.arc(t[0], t[1], 2.6, 0, 7); g.fill(); }
+    g.strokeStyle = '#6e655c'; for (const r of D.rails || []) { P(toPts(r.p)); g.lineWidth = 3.5; g.stroke(); }
+    for (const pf of D.platforms || []) fill(pf.r, '#b9b2a4');
     for (const w of D.water) fill(w.r, '#6fa9c9');
     for (const r of D.roofs) fill(r.r[0], '#e3d3ae');
     g.strokeStyle = '#8e6235'; g.lineWidth = 1.2;
